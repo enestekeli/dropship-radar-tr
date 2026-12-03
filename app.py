@@ -1,4 +1,5 @@
 import json, sqlite3, os
+from contextlib import contextmanager
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from radar import report, csv_rows, xml_rows, now, normalize
@@ -9,8 +10,15 @@ WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
 DB=ROOT/'radar.sqlite3'
 
+@contextmanager
 def db():
-    c=sqlite3.connect(DB);c.execute('CREATE TABLE IF NOT EXISTS records (kind TEXT, payload TEXT, created TEXT)');return c
+    c=sqlite3.connect(DB)
+    try:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS records (kind TEXT, payload TEXT, created TEXT)')
+            yield c
+    finally:
+        c.close()
 
 def records(kind):
     with db() as c:rows=[json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=? ORDER BY rowid',(kind,))]
