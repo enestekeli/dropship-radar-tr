@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from radar import report, csv_rows, xml_rows, now, normalize
 from discovery import supplier_leads
 from jobs import ScanManager
+from external_research import make_packet, validate_result
 import threading
 WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
@@ -22,6 +23,8 @@ def db():
 
 def records(kind):
     with db() as c:rows=[json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=? ORDER BY rowid',(kind,))]
+    if kind in ('research_batch','research_result'):
+        return list({r['batch_id']:r for r in rows}.values())
     if kind=='ads':
         return list({(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values())
     return rows
@@ -50,6 +53,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/research/results':return self.send(records('research_result'))
         if self.path=='/scan/status':return self.send(SCAN.snapshot())
         if self.path=='/favicon.ico':return self.send('',204,'image/x-icon')
         if self.path=='/ads':return self.send(records('ads'))
@@ -67,6 +71,19 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if n>15_000_000:return self.send({'error':'File too large'},413)
             x=json.loads(self.rfile.read(n))
+            if self.path=='/research/export':
+                offset=x.get('offset',0);limit=x.get('limit',40)
+                if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Parti aralığı geçersiz (1–500)')
+                packet=make_packet(records('ads'),offset,limit)
+                if not packet['ads']:raise ValueError('Bu aralıkta reklam yok')
+                store('research_batch',[packet]);return self.send(packet)
+            if self.path=='/research/import':
+                if not isinstance(x,dict):raise ValueError('JSON nesnesi gerekli')
+                batch=next((r for r in records('research_batch') if r['batch_id']==x.get('batch_id')),None)
+                if batch is None:raise ValueError('Bilinmeyen parti. Aynı panelden dışa aktarılan dosyayı kullanın.')
+                result=validate_result(x,batch)
+                store('research_result',[result])
+                return self.send({'products':len(result['products']),'skipped':len(result['skipped_refs'])})
             if self.path=='/scan/start':return self.send(SCAN.start(x))
             if self.path=='/scan/stop':return self.send(SCAN.stop())
             if self.path=='/import':
