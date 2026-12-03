@@ -1,0 +1,71 @@
+"""Visible, permission-gated Meta Ad Library RPA. No stealth or challenge bypass."""
+import argparse,csv,json,re,time
+from pathlib import Path
+from urllib.parse import urlencode
+from playwright.sync_api import sync_playwright
+from discovery import COUNTRIES,KEYWORDS,extract_product
+from radar import now
+
+FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at']
+ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
+BLOCK_RE=re.compile(r'captcha|verify (?:that )?you are human|temporarily blocked|unusual activity|security check|you.re temporarily blocked|access denied|bestätige, dass du|confirmez que vous|güvenlik kontrolü',re.I)
+
+def parse_card(text,country,keyword,source_url):
+    m=ID_RE.search(text)
+    if not m:return None
+    id=m.group(1)
+    # Date and advertiser are not guessed from arbitrary localized text.
+    return {'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True}
+
+def capture(page,country,keyword,selector,scrolls):
+    url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
+    response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
+    page.wait_for_timeout(3000)
+    seen={}
+    for i in range(scrolls+1):
+        body=page.locator('body').inner_text(timeout=10000)
+        if (response and response.status>=400) or BLOCK_RE.search(body) or '/login' in page.url or '/checkpoint' in page.url:
+            raise RuntimeError('Erişim engeli/oturum doğrulaması: tarama durduruldu.')
+        if selector:
+            cards=page.locator(selector)
+        else:
+            # Locate the smallest ID label and climb to a single-ad card with enough text.
+            cards=page.get_by_text(ID_RE)
+        for j in range(min(cards.count(),150)):
+            node=cards.nth(j)
+            try:
+                text=node.inner_text(timeout=1500) if selector else node.evaluate('''el => { let best=el.innerText||""; for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){let s=p.innerText||"";let ids=s.match(/(?:Library ID|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\\s*[:#]?\\s*\\d+/gi)||[]; if(ids.length>1||s.length>10000)break;if(s.length>best.length)best=s;}return best;}''')
+                row=parse_card(text,country,keyword,page.url)
+                if row:seen[row['ad_id']]=row
+            except Exception:continue
+        if i<scrolls:page.mouse.wheel(0,1200);page.wait_for_timeout(3500)
+    return list(seen.values())
+
+def save(path,rows):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open('w',encoding='utf-8-sig',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');writer.writeheader();writer.writerows(rows)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--countries',default='US,GB,DE');p.add_argument('--keyword');p.add_argument('--queries-per-country',type=int,default=2);p.add_argument('--scrolls',type=int,default=2);p.add_argument('--output',default='captures/ads.csv');p.add_argument('--authorized',action='store_true');p.add_argument('--card-selector');p.add_argument('--ollama',action='store_true');args=p.parse_args()
+    if not args.authorized:p.error('RPA için Meta tarafından izin verilmiş otomatik erişim gerekir. --authorized yalnızca bu izne sahipseniz kullanılır.')
+    countries=[c.strip().upper() for c in args.countries.split(',')];rows={}
+    if any(c not in COUNTRIES and c!='TR' for c in countries):p.error('Desteklenmeyen ülke')
+    with sync_playwright() as pw:
+        ctx=pw.chromium.launch_persistent_context('local-browser-profile',headless=False,locale='en-US');page=ctx.pages[0] if ctx.pages else ctx.new_page()
+        try:
+            for country in countries:
+                terms=[args.keyword] if args.keyword else KEYWORDS.get(COUNTRIES.get(country,'en'),KEYWORDS['en'])[:max(1,min(7,args.queries_per_country))]
+                for term in terms:
+                    batch=capture(page,country,term,args.card_selector,max(0,min(5,args.scrolls)))
+                    print(country,term,len(batch),'reklam',flush=True)
+                    for ad in batch:rows[(ad['country'],ad['ad_id'])]=ad
+                    save(args.output,rows.values());time.sleep(3)
+        finally:ctx.close();save(args.output,rows.values())
+    if args.ollama:
+        for k,ad in list(rows.items()):
+            try:rows[k]=extract_product(ad)
+            except Exception as e:print('Ollama:',e);break
+            save(args.output,rows.values())
+    print('Kaydedildi:',args.output,'— ürün/aktiflik/tarih alanlarını kontrol edin; boş ürünleri doldurun.')
+if __name__=='__main__':main()

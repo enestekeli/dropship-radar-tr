@@ -1,0 +1,67 @@
+import json, sqlite3, os
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from radar import report, csv_rows, xml_rows, now, normalize
+from discovery import supplier_leads
+ROOT=Path(__file__).parent
+DB=ROOT/'radar.sqlite3'
+
+def db():
+    c=sqlite3.connect(DB);c.execute('CREATE TABLE IF NOT EXISTS records (kind TEXT, payload TEXT, created TEXT)');return c
+
+def records(kind):
+    with db() as c:rows=[json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=? ORDER BY rowid',(kind,))]
+    if kind=='ads':
+        return list({(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values())
+    return rows
+
+def store(kind,rows):
+    with db() as c:c.executemany('INSERT INTO records VALUES (?,?,?)',[(kind,json.dumps({**r,'observed_at':r.get('observed_at') or now()},ensure_ascii=False),now()) for r in rows])
+class Handler(BaseHTTPRequestHandler):
+    def send(self,data,status=200,typ='application/json'):
+        b=data.encode('utf-8') if isinstance(data,str) else json.dumps(data,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type',typ+'; charset=utf-8');self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(b)
+    def do_GET(self):
+        if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
+        if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/ads':return self.send(records('ads'))
+        if self.path=='/products':
+            products={}
+            for a in records('ads'):
+                name=a.get('product','').strip()
+                if name:products[normalize(name)]={'name':name,'barcode':a.get('barcode','')}
+            for p in records('products'):products[normalize(p['name'])]=p
+            return self.send(list(products.values()))
+        self.send({'error':'Not found'},404)
+    def do_POST(self):
+        try:
+            if self.headers.get('Origin') not in (None,'http://127.0.0.1:8765'):return self.send({'error':'Origin rejected'},403)
+            n=int(self.headers.get('Content-Length','0'))
+            if n>15_000_000:return self.send({'error':'File too large'},413)
+            x=json.loads(self.rfile.read(n))
+            if self.path=='/import':
+                kind=x['kind']; assert kind in ('ads','offers','market','products'),'Invalid kind'
+                rows=xml_rows(x['raw'],x['mapping']) if x.get('format')=='xml' and kind=='offers' else csv_rows(x['raw'])
+                field='ad_id' if kind=='ads' else 'name'
+                if not rows or any(not str(r.get(field,'')).strip() for r in rows):raise ValueError('Boş veri veya zorunlu alan eksik: '+field)
+                store(kind,rows);return self.send({'imported':len(rows)})
+            if self.path=='/review':
+                ad=next((r for r in records('ads') if r.get('ad_id')==x.get('ad_id') and r.get('country')==x.get('country')),None)
+                if not ad:raise ValueError('Reklam bulunamadı')
+                for k in ('product','advertiser','start_date','active'):
+                    if k in x:ad[k]=str(x[k]).strip()
+                ad['review_required']=False;store('ads',[ad]);return self.send({'ok':True})
+            if self.path=='/leads':return self.send(supplier_leads(x['name']))
+            if self.path=='/report':
+                p=x['product']; assert p['name'].strip(),'Ürün adı gerekli'
+                return self.send(report(p,records('ads'),records('offers'),records('market'),x.get('config',{})))
+            if self.path=='/rank':
+                a,o,m=map(records,('ads','offers','market'));ps={}
+                for r in a:
+                    if r.get('product'):ps[normalize(r['product'])]={'name':r['product'],'barcode':r.get('barcode','')}
+                for r in records('products'):ps[normalize(r['name'])]=r
+                result=[report(p,a,o,m,x.get('config',{})) for p in ps.values()];return self.send(sorted(result,key=lambda r:r['evidence_score'],reverse=True))
+            self.send({'error':'Not found'},404)
+        except (ValueError,KeyError,AssertionError,TypeError) as e:self.send({'error':str(e)},400)
+        except Exception as e:self.send({'error':type(e).__name__+': '+str(e)},500)
+if __name__=='__main__':
+    print('Dropship Radar TR: http://127.0.0.1:8765');ThreadingHTTPServer(('127.0.0.1',8765),Handler).serve_forever()

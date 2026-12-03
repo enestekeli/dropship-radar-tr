@@ -1,0 +1,45 @@
+# Dropship Radar TR — MVP v0.1
+
+Yurt dışında reklamı görülen fiziksel ürünleri Türkiye'deki tedarik ve satış fırsatlarına dönüştürmek için yerel araştırma paneli. Başlangıç ülkeleri ABD, İngiltere ve Almanya; FR, CA, AU, NL, ES de desteklenir. Gerçek veri içermeyen boş veritabanıyla başlar.
+
+## Windows kurulumu (PowerShell)
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe app.py
+```
+
+http://127.0.0.1:8765 adresini açın. Sunucu yalnızca yerel bilgisayarda dinler. Python 3.10+ önerilir. Bu ilk sürüm Python stdlib HTTP + HTML/JS kullanır; Node.js ve ayrı bir backend kurulumu gerekmez.
+
+## Meta RPA
+
+Meta otomatik veri toplama için önceden izin gerektirebilir; `--authorized` iznin varlığını beyan eder, izin sağlamaz. İzniniz yoksa RPA çalıştırmayın; yetkili veri dışa aktarımı veya elle CSV kullanın. Oturum/erişim engeli varsa durur; proxy, CAPTCHA aşma veya gizleme yoktur. Canlı Meta DOM testi yapılmadı; platformun güncel kart yapısına göre seçici ayarlanması gerekebilir. Reklam metni ve kütüphane kimliği toplanır; görsel/video indirme ve otomatik görsel tanıma bu sürümde yoktur.
+
+Yalnızca gerekli izniniz varsa ikinci terminalde:
+
+```powershell
+.\.venv\Scripts\python.exe rpa.py --authorized --countries US,GB,DE --queries-per-country 2 --scrolls 2 --output captures/ads.csv
+```
+
+İsteğe bağlı: `--keyword "free shipping"`, `--card-selector "..."` (canlı DOM'a göre doğrulanmış kart seçicisi), `--ollama` (çalışan yerel Ollama sunucusu gerekir; varsayılan model qwen3:8b, `OLLAMA_MODEL` ile değişir). Ollama yalnızca metinden ürün çıkarır; sonuçlar inceleme gerektirir. CSV'yi panelde reklam olarak içe aktarın, reklam inceleme sekmesinde ürün adı, reklamveren, başlangıç ve aktiflik alanlarını doğrulayın. Ürünler normalize edilmiş adlarla gruplanır; anlamsal/görsel eşleştirme henüz yok.
+
+## Tedarik ve Türkiye pazarı
+
+- Kendi izinli bayi XML kataloglarınızı veya CSV'lerinizi panelde içe aktarın. XML alan eşlemesini dosyanıza göre düzenleyin. `examples/` altında yalnızca temsili, gerçek olmayan CSV'ler bulunur.
+- Ürün raporu Türkiye reklamı, Google Trends, fiyat karşılaştırma siteleri ve yerli tedarik arama bağlantıları üretir. Bunlar gerçek fiyat veya stok kanıtı değildir.
+- İsteğe bağlı Brave Search API ile otomatik web kaynak adayları: panel sunucusunu başlatmadan önce `$env:BRAVE_SEARCH_API_KEY = 'kendi-anahtarınız'` tanımlayın. API ücret/kota gerektirebilir. Sonuçların fiyatları kendiliğinden doğrulanmaz. API anahtarını Git'e eklemeyin.
+- Eşleşmiş katalogda ürün + kargo + dropship ücreti + yıllık bayilik ücretinin adet başına payı hesaplanır. Eksik maliyet sıfır sayılmaz. Stok, MOQ=1, KDV dahil fiyat, doğrulanmış ürün eşleşmesi, URL ve dropship desteği gerekli. Sıralama toplam birim maliyete göre yapılır; eksikler sona gelir.
+- Pazar CSV'sinde `confirmed_match=yes` veya aynı barkod ile ürün eşleşmesini doğrulayın. Fiyatlar TL. Kârlılık senaryosuna iade rezervi, komisyon, ödeme, reklam ve net vergi/diğer maliyetleri açıkça girin. Kâr, muhasebe kesinliği taşımaz.
+- Hedef kitle kural tabanlı hipotezdir; gerçek demografi, dönüşüm, Google Trends verisi veya satış hacmi çekilmez. Fırsat skoru şimdilik kanıt kapsamını değerlendirir; satış tahmini veya önceki tasarlanan tam fırsat modeli değildir.
+
+## Test
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+## Sonraki aşama
+
+Canlı izinli Meta kartlarının doğrulanması, RPA görev kuyruğu ve panelden başlatma, görsel eşleştirme, izinli tedarikçi katalog entegrasyonları, ölçülen Türkiye talebi ve rakip doygunluğu. MVP CSV aktarımıyla çalışır; canlı uçtan uca otomatik tarama doğrulanmış değildir.

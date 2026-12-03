@@ -1,0 +1,3 @@
+ad_id,country,keyword,advertiser,start_date,active,product,url,raw_text
+DEMO-001,US,pet accessories,DEMO Seller A,2026-11-01,yes,kedi tüy toplayıcı,https://example.com/ad1,Temsili reklam
+DEMO-002,GB,pet accessories,DEMO Seller B,2026-11-15,yes,kedi tüy toplayıcı,https://example.com/ad2,Temsili reklam

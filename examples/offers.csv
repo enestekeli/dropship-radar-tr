@@ -1,0 +1,4 @@
+name,supplier,url,barcode,price,shipping,drop_fee,annual_fee,moq,stock,vat_included,dropship,confirmed_match
+kedi tüy toplayıcı,DEMO Tedarik A,https://example.com/a,,65,30,0,0,1,100,yes,yes,yes
+kedi tüy toplayıcı,DEMO Tedarik B,https://example.com/b,,50,70,5,0,1,20,yes,yes,yes
+kedi tüy toplayıcı,DEMO Eksik,https://example.com/c,,20,,0,0,1,20,yes,yes,yes
