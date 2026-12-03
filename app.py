@@ -7,6 +7,8 @@ from discovery import supplier_leads
 from jobs import ScanManager
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
+from intelligence import advertiser_index, seller_plan, history_summary, group_ads
+from media_archive import bundle, path_for
 import threading
 WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
@@ -22,8 +24,11 @@ def db():
     finally:
         c.close()
 
+def raw_records(kind):
+    with db() as c:return [json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=? ORDER BY rowid',(kind,))]
+
 def records(kind):
-    with db() as c:rows=[json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=? ORDER BY rowid',(kind,))]
+    rows=raw_records(kind)
     if kind in ('research_batch','research_result'):
         return list({r['batch_id']:r for r in rows}.values())
     if kind=='ads':
@@ -40,7 +45,7 @@ def store_scan(rows):
         for row in rows:
             previous=old.get((row.get('country'),row.get('ad_id')), {})
             item={**previous,**row}
-            for key in ('landing_urls','image_urls'):
+            for key in ('landing_urls','image_urls','media_files'):
                 item[key]=list(dict.fromkeys((row.get(key) or [])+(previous.get(key) or [])))[:20]
             if previous:
                 for k in ('product','advertiser','start_date','active','original_name','category','problem','confidence','barcode'):
@@ -49,13 +54,31 @@ def store_scan(rows):
                 if str(previous.get('review_required')).lower()=='false':item['review_required']=False
             merged.append(extract_fields(item))
         store('ads',merged)
-SCAN=ScanManager(store_scan)
+SCAN=ScanManager(store_scan,on_finish=lambda result:store('scan_history',[result]))
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,status=200,typ='application/json'):
         b=data.encode('utf-8') if isinstance(data,str) else json.dumps(data,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type',typ+'; charset=utf-8');self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(b)
+    def send_bytes(self,data,typ,filename=None):
+        self.send_response(200);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store')
+        if filename:self.send_header('Content-Disposition','attachment; filename="'+filename+'"')
+        self.end_headers();self.wfile.write(data)
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/ads/advertisers':return self.send(advertiser_index(records('ads')))
+        if self.path=='/ads/history':return self.send({'days':history_summary(raw_records('ads')),'runs':records('scan_history')[-30:][::-1]})
+        if self.path=='/ads/groups':
+            groups=group_ads(records('ads'))
+            return self.send([{'count':len(g),'ids':len({str(a.get('ad_id')) for a in g}),'advertiser':g[0].get('advertiser',''),'sample':g[0].get('ad_copy','')[:300],'refs':[str(a.get('country',''))+':'+str(a.get('ad_id','')) for a in g]} for g in groups if len(g)>1][:100])
+        if self.path.startswith('/media/'):
+            p=path_for(self.path.split('/')[-1])
+            if p:return self.send_bytes(p.read_bytes(),'image/png')
+            return self.send({'error':'Görsel yok'},404)
+        if self.path.startswith('/research/bundle/'):
+            key=self.path.split('/')[-1]
+            batch=next((r for r in records('research_batch') if r['batch_id']==key),None)
+            if not batch:return self.send({'error':'Parti bulunamadı'},404)
+            return self.send_bytes(bundle(batch),'application/zip','dropship-research-'+key+'.zip')
         if self.path=='/ads/quality':return self.send(quality_report(records('ads')))
         if self.path=='/research/results':return self.send(records('research_result'))
         if self.path=='/scan/status':return self.send(SCAN.snapshot())
@@ -78,7 +101,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/research/export':
                 offset=x.get('offset',0);limit=x.get('limit',40)
                 if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Parti aralığı geçersiz (1–500)')
-                packet=make_packet(records('ads'),offset,limit)
+                scope=x.get('scope','all');advertiser=x.get('advertiser','')
+                if scope not in ('all','candidates') or not isinstance(advertiser,str) or len(advertiser)>120:raise ValueError('Araştırma filtresi geçersiz')
+                packet=make_packet(records('ads'),offset,limit,scope,advertiser)
                 if not packet['ads']:raise ValueError('Bu aralıkta reklam yok')
                 store('research_batch',[packet]);return self.send(packet)
             if self.path=='/research/import':
@@ -88,6 +113,10 @@ class Handler(BaseHTTPRequestHandler):
                 result=validate_result(x,batch)
                 store('research_result',[result])
                 return self.send({'products':len(result['products']),'skipped':len(result['skipped_refs'])})
+            if self.path=='/scan/sellers':
+                if x.get('authorized') is not True:raise ValueError('Meta otomatik erişim izni onayı gerekli.')
+                plan=seller_plan(records('ads'),x.get('sellers'),x.get('countries'))
+                return self.send(SCAN.start(x,plan=plan))
             if self.path=='/scan/start':return self.send(SCAN.start(x))
             if self.path=='/scan/stop':return self.send(SCAN.stop())
             if self.path=='/import':

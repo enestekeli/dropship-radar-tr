@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 from discovery import COUNTRIES,KEYWORDS,extract_product
 from radar import now
 from ad_quality import extract_fields
+from media_archive import save_png
 
 FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
@@ -45,7 +46,7 @@ def parse_card(text,country,keyword,source_url):
     # Parse only explicit labels in the captured text.
     return extract_fields({'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True})
 
-def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None):
+def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None,archive=False):
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
     if cancelled():return []
     response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
@@ -88,6 +89,27 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
                 if row:
                     row=extract_fields({**row,'landing_urls':payload['links'],'image_urls':payload['images']})
                 if row and row['ad_id'] not in seen:
+                    if archive and row.get('image_urls') and not cancelled():
+                        try:
+                            handle=node.evaluate_handle('''(el,opts)=>{
+                                let best=el;const rx=new RegExp(opts.pattern,'gi');
+                                if(!opts.explicit)for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){
+                                    const s=p.innerText||"",ids=s.match(rx)||[];
+                                    if(ids.length>1||s.length>10000)break;
+                                    if(ids.length===1&&s.length>(best.innerText||"").length)best=p;
+                                }
+                                return [...best.querySelectorAll("img")].find(x=>{
+                                    const b=x.getBoundingClientRect();
+                                    return x.complete&&x.naturalWidth>=160&&x.naturalHeight>=120&&b.width>=80&&b.height>=80&&b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth;
+                                })||null;
+                            }''',{'pattern':ID_RE.pattern,'explicit':bool(selector)},timeout=1500)
+                            try:
+                                element=handle.as_element()
+                                if element:
+                                    name=save_png(element.screenshot(timeout=2000,animations='disabled'))
+                                    if name:row['media_files']=[name]
+                            finally:handle.dispose()
+                        except Exception:pass
                     seen[row['ad_id']]=row;fresh.append(row)
             except Exception:continue
         if fresh and on_batch:on_batch(fresh)

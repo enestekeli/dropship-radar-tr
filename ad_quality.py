@@ -4,14 +4,17 @@ from collections import Counter
 from datetime import datetime, date
 from urllib.parse import urlsplit, parse_qs, urlunsplit
 from radar import checked_url, normalize
+from media_archive import clean_names
 
 MONTHS={name:i for i,name in enumerate('jan feb mar apr may jun jul aug sep oct nov dec'.split(),1)}
 DATE_RE=re.compile(r'^Started running on (\d{1,2}) ([A-Za-z]+) (\d{4})$',re.I)
 URL_RE=re.compile(r'https?://[^\s<>"\u200b]+',re.I)
 DOMAIN_RE=re.compile(r'^(?:www\.)?(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[^\s]*)?$')
 GROUP_RE=re.compile(r'^(\d+) ads use this creative and text$',re.I)
-MARKETPLACES={'aliexpress','amazon','amazon fashion eu','temu','joybuy deutschland','ebay','ikea','about you'}
-SERVICES={'paypal','mobile.de'}
+MARKETPLACES={'aliexpress','alibaba com','alibaba','amazon','amazon fashion eu','temu','joybuy deutschland','ebay','ikea','about you'}
+SERVICES={'paypal','mobile de'}
+APP_DOMAINS=('play.google.com','apps.apple.com','itunes.apple.com')
+APP_NAME=re.compile(r'\b(?:app|software|ai avatar|selfie enhancer|photo editor|vpn)\b',re.I)
 META_HOSTS=('facebook.com','fb.com','instagram.com','messenger.com')
 def host_is(host,domain):return host==domain or host.endswith('.'+domain)
 
@@ -71,8 +74,10 @@ def extract_fields(ad):
     images=out.get('image_urls') or []
     if not isinstance(images,list):images=[]
     out['image_urls']=unique(image_url(u) for u in images)[:12]
+    out['media_files']=clean_names(out.get('media_files',[]))
     brand=normalize(out.get('advertiser',''))
-    if brand in SERVICES:tag='service_candidate'
+    app_link=any(host_is(d,host) for d in out['display_domains'] for host in APP_DOMAINS)
+    if brand in SERVICES or (APP_NAME.search(str(out.get('advertiser',''))) and app_link):tag='service_candidate'
     elif brand in MARKETPLACES or brand.startswith(('amazon ','aliexpress ','temu ')):tag='marketplace_or_large_brand'
     elif sponsored is None or not out.get('ad_copy'):tag='unclear'
     else:tag='review_candidate'
@@ -87,5 +92,5 @@ def quality_report(ads):
     counts=Counter(a.get('discovery_tag','unclear') for a in ads)
     sellers=Counter(a.get('advertiser') for a in ads if a.get('advertiser'))
     hashes=Counter(a['copy_hash'] for a in ads if a.get('copy_hash'))
-    fields=('raw_text','advertiser','start_date','active','landing_urls','image_urls','copy_hash')
+    fields=('raw_text','advertiser','start_date','active','landing_urls','image_urls','media_files','copy_hash')
     return {'total':len(ads),'unique_ad_ids':len(by_id),'multi_country_ids':sum(len(c)>1 for c in by_id.values()),'fields':{k:sum(bool(a.get(k)) for a in ads) for k in fields},'tags':dict(counts),'top_advertisers':[{'name':n,'count':c} for n,c in sellers.most_common(15)],'copy_groups':sum(v>1 for v in hashes.values()),'unique_copy_hashes':len(hashes)}
