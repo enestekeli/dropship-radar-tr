@@ -17,12 +17,14 @@ def parse_card(text,country,keyword,source_url):
     # Date and advertiser are not guessed from arbitrary localized text.
     return {'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True}
 
-def capture(page,country,keyword,selector,scrolls):
+def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None):
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
+    if cancelled():return []
     response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
     page.wait_for_timeout(3000)
     seen={}
     for i in range(scrolls+1):
+        if cancelled():break
         body=page.locator('body').inner_text(timeout=10000)
         if (response and response.status>=400) or BLOCK_RE.search(body) or '/login' in page.url or '/checkpoint' in page.url:
             raise RuntimeError('Erişim engeli/oturum doğrulaması: tarama durduruldu.')
@@ -31,13 +33,18 @@ def capture(page,country,keyword,selector,scrolls):
         else:
             # Locate the smallest ID label and climb to a single-ad card with enough text.
             cards=page.get_by_text(ID_RE)
+        fresh=[]
         for j in range(min(cards.count(),150)):
+            if cancelled():break
             node=cards.nth(j)
             try:
                 text=node.inner_text(timeout=1500) if selector else node.evaluate('''el => { let best=el.innerText||""; for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){let s=p.innerText||"";let ids=s.match(/(?:Library ID|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\\s*[:#]?\\s*\\d+/gi)||[]; if(ids.length>1||s.length>10000)break;if(s.length>best.length)best=s;}return best;}''')
                 row=parse_card(text,country,keyword,page.url)
-                if row:seen[row['ad_id']]=row
+                if row and row['ad_id'] not in seen:
+                    seen[row['ad_id']]=row;fresh.append(row)
             except Exception:continue
+        if fresh and on_batch:on_batch(fresh)
+        if cancelled():break
         if i<scrolls:page.mouse.wheel(0,1200);page.wait_for_timeout(3500)
     return list(seen.values())
 

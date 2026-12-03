@@ -3,6 +3,9 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from radar import report, csv_rows, xml_rows, now, normalize
 from discovery import supplier_leads
+from jobs import ScanManager
+import threading
+WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
 DB=ROOT/'radar.sqlite3'
 
@@ -16,13 +19,31 @@ def records(kind):
     return rows
 
 def store(kind,rows):
-    with db() as c:c.executemany('INSERT INTO records VALUES (?,?,?)',[(kind,json.dumps({**r,'observed_at':r.get('observed_at') or now()},ensure_ascii=False),now()) for r in rows])
+    with WRITE_LOCK, db() as c:c.executemany('INSERT INTO records VALUES (?,?,?)',[(kind,json.dumps({**r,'observed_at':r.get('observed_at') or now()},ensure_ascii=False),now()) for r in rows])
+def store_scan(rows):
+    # Never overwrite human review or a known product with a blank recapture.
+    with WRITE_LOCK:
+        old={(x.get('country'),x.get('ad_id')):x for x in records('ads')}
+        merged=[]
+        for row in rows:
+            previous=old.get((row.get('country'),row.get('ad_id')), {})
+            item={**previous,**row}
+            if previous:
+                for k in ('product','advertiser','start_date','active','original_name','category','problem','confidence','barcode'):
+                    if previous.get(k) not in (None,'') and (not row.get(k) or str(previous.get('review_required')).lower()=='false'):
+                        item[k]=previous[k]
+                if str(previous.get('review_required')).lower()=='false':item['review_required']=False
+            merged.append(item)
+        store('ads',merged)
+SCAN=ScanManager(store_scan)
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,status=200,typ='application/json'):
         b=data.encode('utf-8') if isinstance(data,str) else json.dumps(data,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type',typ+'; charset=utf-8');self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(b)
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/scan/status':return self.send(SCAN.snapshot())
+        if self.path=='/favicon.ico':return self.send('',204,'image/x-icon')
         if self.path=='/ads':return self.send(records('ads'))
         if self.path=='/products':
             products={}
@@ -38,6 +59,8 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if n>15_000_000:return self.send({'error':'File too large'},413)
             x=json.loads(self.rfile.read(n))
+            if self.path=='/scan/start':return self.send(SCAN.start(x))
+            if self.path=='/scan/stop':return self.send(SCAN.stop())
             if self.path=='/import':
                 kind=x['kind']; assert kind in ('ads','offers','market','products'),'Invalid kind'
                 rows=xml_rows(x['raw'],x['mapping']) if x.get('format')=='xml' and kind=='offers' else csv_rows(x['raw'])

@@ -1,0 +1,98 @@
+"""Single local scan worker, cooperative cancellation, incremental persistence."""
+import threading
+from collections import deque
+from datetime import datetime, timezone
+from discovery import COUNTRIES, KEYWORDS, extract_product
+
+def validate(raw):
+    if not isinstance(raw,dict) or raw.get('authorized') is not True:
+        raise ValueError('Meta otomatik erişim izni onayı gerekli.')
+    countries=raw.get('countries')
+    if not isinstance(countries,list) or not countries or any(c not in COUNTRIES for c in countries):
+        raise ValueError('Desteklenen en az bir yurt dışı ülkesi seçin.')
+    countries=list(dict.fromkeys(countries))
+    def integer(k,default,low,high):
+        value=raw.get(k,default)
+        if type(value) is not int or not low<=value<=high:
+            raise ValueError(f'{k}: {low}–{high} arası tam sayı gerekli.')
+        return value
+    q=integer('queries',2,1,7); scrolls=integer('scrolls',2,0,5)
+    keyword=raw.get('keyword','')
+    if not isinstance(keyword,str) or len(keyword)>120:raise ValueError('Anahtar kelime en fazla 120 karakter.')
+    plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else KEYWORDS[COUNTRIES[c]][:q])]
+    return {'plan':plan,'scrolls':scrolls,'ollama':raw.get('ollama') is True}
+
+def browser_runner(config,stop,log,save,progress):
+    # Import only in the worker: panel and tests can run without a browser.
+    from playwright.sync_api import sync_playwright
+    from rpa import capture
+    seen=set(); candidates=[]
+    with sync_playwright() as pw:
+        ctx=pw.chromium.launch_persistent_context('local-browser-profile',headless=False,locale='en-US')
+        try:
+            page=ctx.pages[0] if ctx.pages else ctx.new_page()
+            for country,term in config['plan']:
+                if stop.is_set():break
+                log(f'{country} · {term}')
+                def receive(batch):
+                    fresh=[]
+                    for row in batch:
+                        key=(row['country'],row['ad_id'])
+                        if key not in seen:seen.add(key);fresh.append(row)
+                    if fresh:
+                        save(fresh);candidates.extend(fresh)
+                capture(page,country,term,None,config['scrolls'],cancelled=stop.is_set,on_batch=receive)
+                if not stop.is_set():progress()
+                log(f'{country} · {term}: toplam {len(seen)} benzersiz ülke/reklam kaydı')
+                if stop.wait(3):break
+        finally:ctx.close()
+    if config['ollama'] and not stop.is_set():
+        log(f'Ollama metin analizi: {len(candidates)} reklam')
+        for row in candidates:
+            if stop.is_set():break
+            if row.get('product'):continue
+            try:
+                result=extract_product(row)
+            except Exception as e:
+                log('Ollama analizi durdu; reklamlar saklandı: '+type(e).__name__)
+                raise RuntimeError('Ollama erişimi/yanıtı başarısız; ham reklamlar saklandı.') from e
+            save([result]);log(f"{row['ad_id']}: {result.get('product') or 'ürün belirsiz'}")
+    if not seen and not stop.is_set():
+        log('Reklam bulunamadı. Sonuç yok, yükleme gecikmesi veya DOM değişikliği olabilir; canlı kontrol gerekli.')
+
+class ScanManager:
+    def __init__(self,save,runner=browser_runner):
+        self.save=save;self.runner=runner;self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None
+        self.logs=deque(maxlen=200);self.state={'status':'idle','done':0,'total':0,'captured':0,'error':None};self.keys=set()
+    def snapshot(self):
+        with self.lock:return {**self.state,'logs':list(self.logs)}
+    def log(self,message):
+        with self.lock:self.logs.append(datetime.now(timezone.utc).strftime('%H:%M:%S UTC')+' '+str(message))
+    def start(self,raw):
+        config=validate(raw)
+        with self.lock:
+            if self.thread is not None and self.thread.is_alive():raise ValueError('Bir tarama zaten çalışıyor.')
+            self.stop_event=threading.Event();self.logs.clear();self.keys.clear()
+            self.state={'status':'running','done':0,'total':len(config['plan']),'captured':0,'error':None}
+            self.thread=threading.Thread(target=self.run,args=(config,self.stop_event),daemon=True)
+            self.thread.start();return self.snapshot()
+    def stop(self):
+        with self.lock:
+            if self.state['status']=='running':
+                self.state['status']='stopping';self.stop_event.set();self.log('Durdurma istendi; devam eden tarayıcı/model çağrısı tamamlanınca kapanacak.')
+            return self.snapshot()
+    def run(self,config,stop):
+        def save(rows):
+            self.save(rows)
+            with self.lock:
+                self.keys.update((r.get('country'),r.get('ad_id')) for r in rows);self.state['captured']=len(self.keys)
+        def progress():
+            with self.lock:self.state['done']+=1
+        try:
+            self.log('Tarama başladı.')
+            self.runner(config,stop,self.log,save,progress)
+            with self.lock:self.state['status']='cancelled' if stop.is_set() else 'completed'
+        except Exception as e:
+            with self.lock:self.state.update(status='failed',error=str(e)[:400])
+            self.log('Tarama durdu: '+str(e)[:400])
+        finally:self.log('Görev sona erdi.')

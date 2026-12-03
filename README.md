@@ -43,3 +43,7 @@ Yalnızca gerekli izniniz varsa ikinci terminalde:
 ## Sonraki aşama
 
 Canlı izinli Meta kartlarının doğrulanması, RPA görev kuyruğu ve panelden başlatma, görsel eşleştirme, izinli tedarikçi katalog entegrasyonları, ölçülen Türkiye talebi ve rakip doygunluğu. MVP CSV aktarımıyla çalışır; canlı uçtan uca otomatik tarama doğrulanmış değildir.
+
+## Faz 2–3: Panelden tarama
+
+Reklam keşfi sekmesinden ülkeleri ve kapsamı seçin. Meta'nın gerekli otomatik erişim izni varsa izin onayını işaretleyin. Görünür Chromium açılır; her kaydırma turundan sonra yeni kayıtlar SQLite'a yazılır. Görev durdurma, canlı loglar ve ilerleme panelden izlenebilir. Durdurma mevcut tarayıcı/model çağrısının bitmesini bekler. Ollama isteğe bağlıdır; ham reklamlar model hatasında korunur. Aynı ülke/reklam kimliği tek kayıt olarak gösterilir; manuel doğrulama yeniden taramada korunur. CLI ve panel taramasını aynı anda çalıştırmayın (aynı tarayıcı profili). Bu sürüm canlı Meta DOM doğrulaması, görsel model eşleştirme ve otomatik tedarikçi fiyat doğrulaması içermez.
