@@ -62,3 +62,6 @@ Reklamverenler sekmesi mevcut reklam metinlerinden yerel aday listesi üretir. E
 
 ### Arşiv teşhisi
 Arşiv açık/kapalı durumu ve sonuç nedenleri her sorguda loglanır. Görünür alanla kesişen yüklenmiş img öğeleri değerlendirilir; aynı reklam sonraki kaydırmada görünür olduğunda arşiv tekrar denenebilir. Yeni kayıt ve arşivli kayıt sayaçları görev bazında gösterilir. Yerel görseller hâlâ yalnız reklam görseli adayıdır. Yaş doğrulaması gerektiren kartlar arşivlenmez. Arşiv canlı tarama testi gerektirir.
+
+### Orijinal görsel arşivi
+Arşiv açıksa yalnız izinli gezinme esnasında tamamlanmış image yanıtları izlenir. Reklam kartındaki gerçek görsel/poster URL'si ile birebir eşleşen tamamlanmış yanıtın mevcut gövdesi okunur; ek ağ isteği, yeniden indirme, URL dolaşımı yoktur. PNG/JPEG/WebP/GIF temel dosya imzası ve 5 MB sınırı kontrol edilir; tam görsel dekodlama veya ürün doğrulaması değildir. Yanıt bulunamazsa önceki görünür öğe ekran görüntüsü yöntemi devreye girer. `response_saved`, `cache_reused`, `response_missing_or_invalid`, `saved`, `not_visible` sayaçları denemeleri belirtir; panelde arşivli kayıt sayısı ayrı ölçülür. Eski PNG dosyaları ve JSON/ZIP uyumluluğu korunur. Canlı taramada yanıt gövdesinin tarayıcı tarafından erişilebilirliği değişebilir.

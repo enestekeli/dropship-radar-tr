@@ -8,7 +8,7 @@ from jobs import ScanManager
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
 from intelligence import advertiser_index, seller_plan, history_summary, group_ads
-from media_archive import bundle, path_for
+from media_archive import bundle, path_for, mime_for
 import threading
 WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
@@ -72,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send([{'count':len(g),'ids':len({str(a.get('ad_id')) for a in g}),'advertiser':g[0].get('advertiser',''),'sample':g[0].get('ad_copy','')[:300],'refs':[str(a.get('country',''))+':'+str(a.get('ad_id','')) for a in g]} for g in groups if len(g)>1][:100])
         if self.path.startswith('/media/'):
             p=path_for(self.path.split('/')[-1])
-            if p:return self.send_bytes(p.read_bytes(),'image/png')
+            if p:return self.send_bytes(p.read_bytes(),mime_for(p.name))
             return self.send({'error':'Görsel yok'},404)
         if self.path.startswith('/research/bundle/'):
             key=self.path.split('/')[-1]

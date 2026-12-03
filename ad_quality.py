@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import datetime, date
 from urllib.parse import urlsplit, parse_qs, urlunsplit
 from radar import checked_url, normalize
-from media_archive import clean_names
+from media_archive import clean_names, path_for
 
 MONTHS={name:i for i,name in enumerate('jan feb mar apr may jun jul aug sep oct nov dec'.split(),1)}
 DATE_RE=re.compile(r'^Started running on (\d{1,2}) ([A-Za-z]+) (\d{4})$',re.I)
@@ -96,4 +96,4 @@ def quality_report(ads):
     sellers=Counter(a.get('advertiser') for a in ads if a.get('advertiser'))
     hashes=Counter(a['copy_hash'] for a in ads if a.get('copy_hash'))
     fields=('raw_text','advertiser','start_date','active','landing_urls','image_urls','media_files','copy_hash')
-    return {'total':len(ads),'unique_ad_ids':len(by_id),'multi_country_ids':sum(len(c)>1 for c in by_id.values()),'fields':{k:sum(bool(a.get(k)) for a in ads) for k in fields},'tags':dict(counts),'top_advertisers':[{'name':n,'count':c} for n,c in sellers.most_common(15)],'copy_groups':sum(v>1 for v in hashes.values()),'unique_copy_hashes':len(hashes)}
+    return {'total':len(ads),'unique_ad_ids':len(by_id),'multi_country_ids':sum(len(c)>1 for c in by_id.values()),'fields':{k:sum(bool(a.get(k)) if k!='media_files' else any(path_for(n) for n in a.get(k,[])) for a in ads) for k in fields},'tags':dict(counts),'top_advertisers':[{'name':n,'count':c} for n,c in sellers.most_common(15)],'copy_groups':sum(v>1 for v in hashes.values()),'unique_copy_hashes':len(hashes)}

@@ -8,6 +8,7 @@ from discovery import COUNTRIES,KEYWORDS,extract_product
 from radar import now
 from ad_quality import extract_fields
 from media_archive import save_png
+from loaded_images import LoadedImages
 
 FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls','media_files']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
@@ -82,6 +83,13 @@ def archive_candidate(node,selector):
             except Exception:pass
 
 def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None,archive=False,log=None):
+    if not archive:return _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,False,log,None)
+    with LoadedImages(page) as loaded:
+        try:return _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,True,log,loaded)
+        finally:
+            if log:log(f'Yüklenen görsel yanıtları: {len(loaded.responses)} · okuma hatası: {loaded.errors}')
+
+def _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,archive,log,loaded):
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
     if cancelled():return []
     response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
@@ -128,8 +136,11 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
                     key=row['ad_id'];previous=seen.get(key)
                     if previous and previous.get('media_files'):continue
                     if archive and not cancelled() and row.get('discovery_tag')!='restricted_candidate':
-                        name,outcome=archive_candidate(node,selector)
+                        name,outcome=loaded.archive(row.get('image_urls',[])) if loaded else ('','response_missing_or_invalid')
                         media_counts[outcome]=media_counts.get(outcome,0)+1
+                        if not name:
+                            name,outcome=archive_candidate(node,selector)
+                            media_counts[outcome]=media_counts.get(outcome,0)+1
                         if name:row['media_files']=[name]
                     # Save upgrades when a previously off-screen card becomes visible.
                     if previous is None or row.get('media_files'):
