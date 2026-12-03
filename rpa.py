@@ -9,7 +9,7 @@ from radar import now
 from ad_quality import extract_fields
 from media_archive import save_png
 
-FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls']
+FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls','media_files']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
 BLOCK_RE=re.compile(r'captcha|verify (?:that )?you are human|temporarily blocked|unusual activity|security check|you.re temporarily blocked|access denied|bestätige, dass du|confirmez que vous|güvenlik kontrolü',re.I)
 
@@ -46,12 +46,48 @@ def parse_card(text,country,keyword,source_url):
     # Parse only explicit labels in the captured text.
     return extract_fields({'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True})
 
-def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None,archive=False):
+def archive_candidate(node,selector):
+    """Only a rendered image already intersecting the viewport. No media URL fetch."""
+    handle=None
+    try:
+        handle=node.evaluate_handle('''(el,opts)=>{
+            let best=el;const rx=new RegExp(opts.pattern,'gi');
+            if(!opts.explicit)for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){
+                const s=p.innerText||"",ids=s.match(rx)||[];
+                if(ids.length>1||s.length>10000)break;
+                if(ids.length===1&&s.length>(best.innerText||"").length)best=p;
+            }
+            return [...best.querySelectorAll("img")].find(x=>{
+                const b=x.getBoundingClientRect(),style=getComputedStyle(x);
+                const w=Math.min(b.right,innerWidth)-Math.max(b.left,0);
+                const h=Math.min(b.bottom,innerHeight)-Math.max(b.top,0);
+                return x.complete&&x.naturalWidth>=160&&x.naturalHeight>=120&&b.width>=80&&b.height>=80&&w>=60&&h>=60&&style.visibility==="visible"&&style.display!=="none";
+            })||null;
+        }''',{'pattern':ID_RE.pattern,'explicit':bool(selector)},timeout=2000)
+        element=handle.as_element()
+        if not element:return '', 'not_visible'
+        # Element screenshots can scroll. Restore the top-level scroll position.
+        page=node.page
+        pos=page.evaluate('() => [scrollX,scrollY]')
+        try:
+            name=save_png(element.screenshot(timeout=3500,animations='disabled'))
+            return (name,'saved') if name else ('','invalid_png')
+        finally:
+            page.evaluate('p=>window.scrollTo(p[0],p[1])',pos)
+    except Exception as exc:
+        return '',type(exc).__name__
+    finally:
+        if handle:
+            try:handle.dispose()
+            except Exception:pass
+
+def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None,archive=False,log=None):
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
     if cancelled():return []
     response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
     page.wait_for_timeout(3000)
-    seen={}
+    seen={};media_counts={}
+    if log:log('Görsel arşivi: '+('AÇIK' if archive else 'KAPALI'))
     for i in range(scrolls+1):
         if cancelled():break
         body=page.locator('body').inner_text(timeout=10000)
@@ -88,39 +124,27 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
                 row=parse_card(payload['text'],country,keyword,page.url)
                 if row:
                     row=extract_fields({**row,'landing_urls':payload['links'],'image_urls':payload['images']})
-                if row and row['ad_id'] not in seen:
-                    if archive and row.get('image_urls') and not cancelled():
-                        try:
-                            handle=node.evaluate_handle('''(el,opts)=>{
-                                let best=el;const rx=new RegExp(opts.pattern,'gi');
-                                if(!opts.explicit)for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){
-                                    const s=p.innerText||"",ids=s.match(rx)||[];
-                                    if(ids.length>1||s.length>10000)break;
-                                    if(ids.length===1&&s.length>(best.innerText||"").length)best=p;
-                                }
-                                return [...best.querySelectorAll("img")].find(x=>{
-                                    const b=x.getBoundingClientRect();
-                                    return x.complete&&x.naturalWidth>=160&&x.naturalHeight>=120&&b.width>=80&&b.height>=80&&b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth;
-                                })||null;
-                            }''',{'pattern':ID_RE.pattern,'explicit':bool(selector)},timeout=1500)
-                            try:
-                                element=handle.as_element()
-                                if element:
-                                    name=save_png(element.screenshot(timeout=2000,animations='disabled'))
-                                    if name:row['media_files']=[name]
-                            finally:handle.dispose()
-                        except Exception:pass
-                    seen[row['ad_id']]=row;fresh.append(row)
+                if row:
+                    key=row['ad_id'];previous=seen.get(key)
+                    if previous and previous.get('media_files'):continue
+                    if archive and not cancelled() and row.get('discovery_tag')!='restricted_candidate':
+                        name,outcome=archive_candidate(node,selector)
+                        media_counts[outcome]=media_counts.get(outcome,0)+1
+                        if name:row['media_files']=[name]
+                    # Save upgrades when a previously off-screen card becomes visible.
+                    if previous is None or row.get('media_files'):
+                        seen[key]=row;fresh.append(row)
             except Exception:continue
         if fresh and on_batch:on_batch(fresh)
         if cancelled():break
         if i<scrolls:page.mouse.wheel(0,1200);page.wait_for_timeout(3500)
+    if archive and log:log('Görsel arşivi sonucu: '+(', '.join(f'{k}={v}' for k,v in sorted(media_counts.items())) or 'uygun kart yok'))
     return list(seen.values())
 
 def save(path,rows):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('w',encoding='utf-8-sig',newline='') as f:
-        writer=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');writer.writeheader();writer.writerows({**row,**{k:json.dumps(row.get(k,[]),ensure_ascii=False) for k in ('landing_urls','display_domains','image_urls')}} for row in rows)
+        writer=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');writer.writeheader();writer.writerows({**row,**{k:json.dumps(row.get(k,[]),ensure_ascii=False) for k in ('landing_urls','display_domains','image_urls','media_files')}} for row in rows)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--countries',default='US,GB,DE');p.add_argument('--keyword');p.add_argument('--queries-per-country',type=int,default=2);p.add_argument('--scrolls',type=int,default=2);p.add_argument('--output',default='captures/ads.csv');p.add_argument('--authorized',action='store_true');p.add_argument('--card-selector');p.add_argument('--ollama',action='store_true');args=p.parse_args()

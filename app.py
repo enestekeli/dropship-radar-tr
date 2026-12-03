@@ -54,7 +54,7 @@ def store_scan(rows):
                 if str(previous.get('review_required')).lower()=='false':item['review_required']=False
             merged.append(extract_fields(item))
         store('ads',merged)
-SCAN=ScanManager(store_scan,on_finish=lambda result:store('scan_history',[result]))
+SCAN=ScanManager(store_scan,on_finish=lambda result:store('scan_history',[result]),known_keys=lambda:((a.get('country'),a.get('ad_id')) for a in records('ads')))
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,status=200,typ='application/json'):
         b=data.encode('utf-8') if isinstance(data,str) else json.dumps(data,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type',typ+'; charset=utf-8');self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(b)
@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not rows or any(not str(r.get(field,'')).strip() for r in rows):raise ValueError('Boş veri veya zorunlu alan eksik: '+field)
                 if kind=='ads':
                     for row in rows:
-                        for k in ('landing_urls','image_urls','display_domains'):
+                        for k in ('landing_urls','image_urls','display_domains','media_files'):
                             try:row[k]=json.loads(row[k]) if row.get(k) else []
                             except (ValueError,TypeError):row[k]=[]
                     store_scan([extract_fields(row) for row in rows])

@@ -30,7 +30,7 @@ def browser_runner(config,stop,log,save,progress):
     # Import only in the worker: panel and tests can run without a browser.
     from playwright.sync_api import sync_playwright
     from rpa import capture
-    seen=set(); candidates=[]
+    seen=set(); archived=set(); candidates=[]
     log('Chromium başlatılıyor…')
     with sync_playwright() as pw:
         ctx=pw.chromium.launch_persistent_context('local-browser-profile',headless=False,locale='en-US')
@@ -44,10 +44,13 @@ def browser_runner(config,stop,log,save,progress):
                     fresh=[]
                     for row in batch:
                         key=(row['country'],row['ad_id'])
-                        if key not in seen:seen.add(key);fresh.append(row)
+                        if key not in seen:
+                            seen.add(key);fresh.append(row)
+                        elif row.get('media_files') and key not in archived:fresh.append(row)
+                        if row.get('media_files'):archived.add(key)
                     if fresh:
                         save(fresh);candidates.extend(fresh)
-                capture(page,country,term,None,config['scrolls'],cancelled=stop.is_set,on_batch=receive,archive=config.get('archive',False))
+                capture(page,country,term,None,config['scrolls'],cancelled=stop.is_set,on_batch=receive,archive=config.get('archive',False),log=log)
                 if not stop.is_set():progress()
                 log(f'{country} · {term}: toplam {len(seen)} benzersiz ülke/reklam kaydı')
                 if stop.wait(3):break
@@ -67,8 +70,8 @@ def browser_runner(config,stop,log,save,progress):
         log('Reklam bulunamadı. Sonuç yok, yükleme gecikmesi veya DOM değişikliği olabilir; canlı kontrol gerekli.')
 
 class ScanManager:
-    def __init__(self,save,runner=browser_runner,on_finish=None):
-        self.save=save;self.runner=runner;self.on_finish=on_finish;self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None
+    def __init__(self,save,runner=browser_runner,on_finish=None,known_keys=None):
+        self.save=save;self.runner=runner;self.on_finish=on_finish;self.known_keys=known_keys;self.baseline=set();self.media_keys=set();self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None
         self.logs=deque(maxlen=200);self.state={'status':'idle','done':0,'total':0,'captured':0,'error':None};self.keys=set()
     def snapshot(self):
         with self.lock:return {**self.state,'logs':list(self.logs)}
@@ -79,8 +82,9 @@ class ScanManager:
         if plan is not None:config['plan']=plan
         with self.lock:
             if self.thread is not None and self.thread.is_alive():raise ValueError('Bir tarama zaten çalışıyor.')
-            self.stop_event=threading.Event();self.logs.clear();self.keys.clear()
-            self.state={'status':'running','done':0,'total':len(config['plan']),'captured':0,'error':None,'run_id':uuid4().hex,'started_at':datetime.now(timezone.utc).isoformat()}
+            self.stop_event=threading.Event();self.logs.clear();self.keys.clear();self.media_keys.clear()
+            self.baseline=set(self.known_keys()) if self.known_keys else set()
+            self.state={'status':'running','done':0,'total':len(config['plan']),'captured':0,'error':None,'new_records':0,'archived_records':0,'archive_enabled':config['archive'],'run_id':uuid4().hex,'started_at':datetime.now(timezone.utc).isoformat()}
             self.thread=threading.Thread(target=self.run,args=(config,self.stop_event),daemon=True)
             self.thread.start();return self.snapshot()
     def stop(self):
@@ -93,6 +97,8 @@ class ScanManager:
             self.save(rows)
             with self.lock:
                 self.keys.update((r.get('country'),r.get('ad_id')) for r in rows);self.state['captured']=len(self.keys)
+                self.media_keys.update((r.get('country'),r.get('ad_id')) for r in rows if r.get('media_files'))
+                self.state['new_records']=len(self.keys-self.baseline);self.state['archived_records']=len(self.media_keys)
         def progress():
             with self.lock:self.state['done']+=1
         try:
