@@ -7,6 +7,13 @@ from radar import now, checked_url
 COUNTRIES={'US':'en','GB':'en','DE':'de','FR':'fr','CA':'en','AU':'en','NL':'nl','ES':'es'}
 KEYWORDS={'en':['free shipping','shop now','limited offer','buy now','portable','organizer','pet accessories'], 'de':['jetzt kaufen','kostenloser versand','angebot','haustier','ordnung'], 'fr':['livraison gratuite','acheter maintenant','offre limitée','rangement'], 'nl':['gratis verzending','bestel nu','opbergen'], 'es':['envío gratis','compra ahora','oferta limitada','organizador']}
 
+FOCUSED_KEYWORDS={
+ 'en':['buy 1 get 1 free','30 day money back guarantee','50% off today','before and after','limited stock','viral product','tiktok made me buy it','pet hair remover','home organizer','portable gadget','no tools required','free worldwide shipping'],
+ 'de':['kaufe 1 erhalte 1 gratis','geld zurück garantie','heute 50% rabatt','vorher nachher','nur solange vorrat reicht','virales produkt','tierhaarentferner','ohne werkzeug','praktischer haushaltshelfer','kostenloser versand'],
+ 'fr':['1 acheté 1 offert','garantie satisfait ou remboursé','50% de réduction','avant après','stock limité','produit viral','sans outils','accessoire pratique'],
+ 'nl':['1 kopen 1 gratis','niet goed geld terug','50% korting','voor en na','beperkte voorraad','viraal product','zonder gereedschap','handige gadget'],
+ 'es':['compra 1 lleva 1 gratis','garantía de devolución','50% de descuento','antes y después','stock limitado','producto viral','sin herramientas','accesorio práctico']
+}
 def request_json(url, payload=None, headers=None, timeout=45):
     h={'Accept':'application/json',**(headers or {})}; data=None
     if payload is not None: h['Content-Type']='application/json';data=json.dumps(payload).encode()

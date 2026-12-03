@@ -2,7 +2,7 @@
 import threading
 from collections import deque
 from datetime import datetime, timezone
-from discovery import COUNTRIES, KEYWORDS, extract_product
+from discovery import COUNTRIES, KEYWORDS, FOCUSED_KEYWORDS, extract_product
 
 def validate(raw):
     if not isinstance(raw,dict) or raw.get('authorized') is not True:
@@ -19,7 +19,10 @@ def validate(raw):
     q=integer('queries',2,1,7); scrolls=integer('scrolls',2,0,5)
     keyword=raw.get('keyword','')
     if not isinstance(keyword,str) or len(keyword)>120:raise ValueError('Anahtar kelime en fazla 120 karakter.')
-    plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else KEYWORDS[COUNTRIES[c]][:q])]
+    mode=raw.get('mode','broad')
+    if mode not in ('broad','focused'):raise ValueError('Geçersiz keşif modu')
+    pool=FOCUSED_KEYWORDS if mode=='focused' else KEYWORDS
+    plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else pool[COUNTRIES[c]][:q])]
     return {'plan':plan,'scrolls':scrolls,'ollama':raw.get('ollama') is True}
 
 def browser_runner(config,stop,log,save,progress):

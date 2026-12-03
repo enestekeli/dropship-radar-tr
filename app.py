@@ -6,6 +6,7 @@ from radar import report, csv_rows, xml_rows, now, normalize
 from discovery import supplier_leads
 from jobs import ScanManager
 from external_research import make_packet, validate_result
+from ad_quality import extract_fields, quality_report
 import threading
 WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
@@ -26,7 +27,7 @@ def records(kind):
     if kind in ('research_batch','research_result'):
         return list({r['batch_id']:r for r in rows}.values())
     if kind=='ads':
-        return list({(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values())
+        return [extract_fields(r) for r in {(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values()]
     return rows
 
 def store(kind,rows):
@@ -39,12 +40,14 @@ def store_scan(rows):
         for row in rows:
             previous=old.get((row.get('country'),row.get('ad_id')), {})
             item={**previous,**row}
+            for key in ('landing_urls','image_urls'):
+                item[key]=list(dict.fromkeys((row.get(key) or [])+(previous.get(key) or [])))[:20]
             if previous:
                 for k in ('product','advertiser','start_date','active','original_name','category','problem','confidence','barcode'):
                     if previous.get(k) not in (None,'') and (not row.get(k) or str(previous.get('review_required')).lower()=='false'):
                         item[k]=previous[k]
                 if str(previous.get('review_required')).lower()=='false':item['review_required']=False
-            merged.append(item)
+            merged.append(extract_fields(item))
         store('ads',merged)
 SCAN=ScanManager(store_scan)
 class Handler(BaseHTTPRequestHandler):
@@ -53,6 +56,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/ads/quality':return self.send(quality_report(records('ads')))
         if self.path=='/research/results':return self.send(records('research_result'))
         if self.path=='/scan/status':return self.send(SCAN.snapshot())
         if self.path=='/favicon.ico':return self.send('',204,'image/x-icon')
@@ -91,7 +95,14 @@ class Handler(BaseHTTPRequestHandler):
                 rows=xml_rows(x['raw'],x['mapping']) if x.get('format')=='xml' and kind=='offers' else csv_rows(x['raw'])
                 field='ad_id' if kind=='ads' else 'name'
                 if not rows or any(not str(r.get(field,'')).strip() for r in rows):raise ValueError('Boş veri veya zorunlu alan eksik: '+field)
-                store(kind,rows);return self.send({'imported':len(rows)})
+                if kind=='ads':
+                    for row in rows:
+                        for k in ('landing_urls','image_urls','display_domains'):
+                            try:row[k]=json.loads(row[k]) if row.get(k) else []
+                            except (ValueError,TypeError):row[k]=[]
+                    store_scan([extract_fields(row) for row in rows])
+                else:store(kind,rows)
+                return self.send({'imported':len(rows)})
             if self.path=='/review':
                 ad=next((r for r in records('ads') if r.get('ad_id')==x.get('ad_id') and r.get('country')==x.get('country')),None)
                 if not ad:raise ValueError('Reklam bulunamadı')

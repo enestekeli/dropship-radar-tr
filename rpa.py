@@ -6,8 +6,9 @@ from uuid import uuid4
 from playwright.sync_api import sync_playwright
 from discovery import COUNTRIES,KEYWORDS,extract_product
 from radar import now
+from ad_quality import extract_fields
 
-FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at']
+FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
 BLOCK_RE=re.compile(r'captcha|verify (?:that )?you are human|temporarily blocked|unusual activity|security check|you.re temporarily blocked|access denied|bestätige, dass du|confirmez que vous|güvenlik kontrolü',re.I)
 
@@ -41,8 +42,8 @@ def parse_card(text,country,keyword,source_url):
     m=ID_RE.search(text)
     if not m:return None
     id=m.group(1)
-    # Date and advertiser are not guessed from arbitrary localized text.
-    return {'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True}
+    # Parse only explicit labels in the captured text.
+    return extract_fields({'ad_id':id,'country':country,'keyword':keyword,'advertiser':'','start_date':'','active':'','product':'','url':'https://www.facebook.com/ads/library/?id='+id,'source_url':source_url,'raw_text':text,'observed_at':now(),'review_required':True})
 
 def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batch=None):
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
@@ -71,8 +72,21 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
             if cancelled():break
             node=cards.nth(j)
             try:
-                text=node.inner_text(timeout=1500) if selector else node.evaluate('''el => { let best=el.innerText||""; for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){let s=p.innerText||"";let ids=s.match(/(?:Library ID|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\\s*[:#]?\\s*\\d+/gi)||[]; if(ids.length>1||s.length>10000)break;if(s.length>best.length)best=s;}return best;}''')
-                row=parse_card(text,country,keyword,page.url)
+                payload=node.evaluate('''(el,opts) => {
+                    let best=el; const idRe=new RegExp(opts.pattern,'gi');
+                    if(!opts.explicit){for(let p=el.parentElement,i=0;p&&i<9;p=p.parentElement,i++){
+                        let s=p.innerText||"";let ids=s.match(idRe)||[];
+                        if(ids.length>1||s.length>10000)break;
+                        if(ids.length===1&&s.length>(best.innerText||"").length)best=p;
+                    }}
+                    const links=[...best.querySelectorAll("a[href]")].map(a=>a.href).slice(0,60);
+                    const images=[...best.querySelectorAll("img")].filter(x=>x.naturalWidth>=160&&x.naturalHeight>=120&&x.getBoundingClientRect().width>=80).map(x=>x.currentSrc||x.src).slice(0,12);
+                    const posters=[...best.querySelectorAll("video[poster]")].map(x=>x.poster).slice(0,6);
+                    return {text:best.innerText||"",links,images:[...images,...posters]};
+                }''',{'pattern':ID_RE.pattern,'explicit':bool(selector)},timeout=3000)
+                row=parse_card(payload['text'],country,keyword,page.url)
+                if row:
+                    row=extract_fields({**row,'landing_urls':payload['links'],'image_urls':payload['images']})
                 if row and row['ad_id'] not in seen:
                     seen[row['ad_id']]=row;fresh.append(row)
             except Exception:continue
@@ -84,7 +98,7 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
 def save(path,rows):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('w',encoding='utf-8-sig',newline='') as f:
-        writer=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');writer.writeheader();writer.writerows(rows)
+        writer=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');writer.writeheader();writer.writerows({**row,**{k:json.dumps(row.get(k,[]),ensure_ascii=False) for k in ('landing_urls','display_domains','image_urls')}} for row in rows)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--countries',default='US,GB,DE');p.add_argument('--keyword');p.add_argument('--queries-per-country',type=int,default=2);p.add_argument('--scrolls',type=int,default=2);p.add_argument('--output',default='captures/ads.csv');p.add_argument('--authorized',action='store_true');p.add_argument('--card-selector');p.add_argument('--ollama',action='store_true');args=p.parse_args()
