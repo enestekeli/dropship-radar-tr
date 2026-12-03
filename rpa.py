@@ -1,7 +1,8 @@
 """Visible, permission-gated Meta Ad Library RPA. No stealth or challenge bypass."""
 import argparse,csv,json,re,time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from uuid import uuid4
 from playwright.sync_api import sync_playwright
 from discovery import COUNTRIES,KEYWORDS,extract_product
 from radar import now
@@ -9,6 +10,32 @@ from radar import now
 FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
 BLOCK_RE=re.compile(r'captcha|verify (?:that )?you are human|temporarily blocked|unusual activity|security check|you.re temporarily blocked|access denied|bestätige, dass du|confirmez que vous|güvenlik kontrolü',re.I)
+
+def access_reason(status,url,body):
+    path=urlsplit(url).path.lower()
+    if '/checkpoint' in path:return 'Oturum güvenlik doğrulaması'
+    if '/login' in path:return 'Giriş ekranı'
+    if status is not None and status>=400:return f'HTTP {status}'
+    match=BLOCK_RE.search(body)
+    if match:return 'Sayfa metninde engel/doğrulama sinyali: '+match.group(0)
+    return None
+
+def save_diagnostic(page,status,reason):
+    # Local only. Never log URL query parameters or entire page text.
+    folder=Path(__file__).resolve().parent/'captures'/'diagnostics'
+    folder.mkdir(parents=True,exist_ok=True)
+    stem='meta-'+uuid4().hex[:12]
+    screenshot=folder/(stem+'.png')
+    metadata=folder/(stem+'.json')
+    parsed=urlsplit(page.url)
+    info={'http_status':status,'reason':reason,'path':parsed.path,'observed_at':now(),'screenshot':None}
+    try:
+        page.screenshot(path=str(screenshot),timeout=10000)
+        info['screenshot']=screenshot.name
+    except Exception as e:
+        info['screenshot_error']=type(e).__name__
+    metadata.write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf-8')
+    return str(metadata.relative_to(Path(__file__).resolve().parent))
 
 def parse_card(text,country,keyword,source_url):
     m=ID_RE.search(text)
@@ -26,8 +53,14 @@ def capture(page,country,keyword,selector,scrolls,cancelled=lambda:False,on_batc
     for i in range(scrolls+1):
         if cancelled():break
         body=page.locator('body').inner_text(timeout=10000)
-        if (response and response.status>=400) or BLOCK_RE.search(body) or '/login' in page.url or '/checkpoint' in page.url:
-            raise RuntimeError('Erişim engeli/oturum doğrulaması: tarama durduruldu.')
+        status=response.status if response else None
+        reason=access_reason(status,page.url,body)
+        if reason:
+            try:
+                diagnostic=save_diagnostic(page,status,reason)
+            except Exception as e:
+                diagnostic='Teşhis kaydedilemedi: '+type(e).__name__
+            raise RuntimeError(f'Erişim kontrolü: {reason}; tarama durduruldu. Teşhis: {diagnostic}')
         if selector:
             cards=page.locator(selector)
         else:
