@@ -7,6 +7,7 @@ from discovery import supplier_leads
 from jobs import ScanManager, validate
 from smart_discovery import smart_report
 from product_radar import build_radar
+from research_v2 import identity_packet,validate_identity,catalog,market_packet,validate_market
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
 from intelligence import advertiser_index, seller_plan, history_summary, group_ads
@@ -36,7 +37,7 @@ def raw_records(kind):
 
 def records(kind):
     rows=raw_records(kind)
-    if kind in ('research_batch','research_result'):
+    if kind in ('research_batch','research_result','identity_batch','identity_result','market_batch','market_result'):
         return list({r['batch_id']:r for r in rows}.values())
     if kind=='ads':
         return [extract_fields(r) for r in {(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values()]
@@ -72,6 +73,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/research/v2/status':
+            identities=records('identity_result');markets=records('market_result')
+            return self.send({'catalog':catalog(identities,markets),'identity_results':identities,'market_results':markets})
+        if self.path.startswith('/research/v2/bundle/'):
+            key=self.path.split('/')[-1]
+            batch=next((r for r in records('identity_batch') if r['batch_id']==key),None)
+            if not batch:return self.send({'error':'Kimlik partisi bulunamadı'},404)
+            return self.send_bytes(bundle(batch),'application/zip','identity-'+key+'.zip')
         if self.path=='/ads/product-radar':return self.send(build_radar(records('ads')))
         if self.path=='/ads/advertisers':return self.send(advertiser_index(records('ads')))
         if self.path=='/ads/history':return self.send({'days':history_summary(raw_records('ads')),'runs':records('scan_history')[-30:][::-1]})
@@ -106,6 +115,31 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if n>15_000_000:return self.send({'error':'File too large'},413)
             x=json.loads(self.rfile.read(n))
+            if self.path=='/research/v2/identity/export':
+                packet=identity_packet(build_radar(records('ads')),records('identity_result'),x.get('limit',20),x.get('scope','physical'))
+                if not packet['ads']:raise ValueError('Bu kapsamda incelenmemiş reklam kalmadı')
+                store('identity_batch',[packet]);return self.send(packet)
+            if self.path=='/research/v2/identity/import':
+                batch=next((r for r in records('identity_batch') if r['batch_id']==x.get('batch_id')),None)
+                if batch is None:raise ValueError('Kimlik partisi bulunamadı')
+                result=validate_identity(x,batch)
+                with WRITE_LOCK:
+                    prior=[r for r in records('identity_result') if r['batch_id']!=batch['batch_id']]
+                    covered={ref for b in prior for p in b['products'] for ref in p['ad_refs']}|{s['ref'] for b in prior for s in b['skipped_refs']}
+                    incoming={a['ref'] for a in batch['ads']}
+                    if covered & incoming:raise ValueError('Bu partinin bazı reklamları başka bir sonuçta kayıtlı; yeni parti oluşturun')
+                    old=next((r for r in records('identity_result') if r['batch_id']==batch['batch_id']),None)
+                    if old and old['products']!=result['products'] or old and old['skipped_refs']!=result['skipped_refs']:raise ValueError('İçe aktarılmış kimlik partisi değiştirilemez; eski ürün bağlantıları korunuyor')
+                    if not old:store('identity_result',[result])
+                return self.send({'products':len(result['products']),'skipped':len(result['skipped_refs'])})
+            if self.path=='/research/v2/market/export':
+                packet=market_packet(catalog(records('identity_result'),records('market_result')),x.get('product_ids'))
+                store('market_batch',[packet]);return self.send(packet)
+            if self.path=='/research/v2/market/import':
+                batch=next((r for r in records('market_batch') if r['batch_id']==x.get('batch_id')),None)
+                if batch is None:raise ValueError('Pazar partisi bulunamadı')
+                result=validate_market(x,batch);store('market_result',[result])
+                return self.send({'products':len(result['results'])})
             if self.path=='/research/export':
                 offset=x.get('offset',0);limit=x.get('limit',40)
                 if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Parti aralığı geçersiz (1–500)')
