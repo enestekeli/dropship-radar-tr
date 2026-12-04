@@ -14,6 +14,11 @@ WRITE_LOCK=threading.RLock()
 ROOT=Path(__file__).parent
 DB=ROOT/'radar.sqlite3'
 
+LOCAL_ORIGINS=frozenset(('http://127.0.0.1:8765','http://localhost:8765'))
+
+def allowed_origin(origin):
+    return origin is None or origin in LOCAL_ORIGINS
+
 @contextmanager
 def db():
     c=sqlite3.connect(DB)
@@ -94,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send({'error':'Not found'},404)
     def do_POST(self):
         try:
-            if self.headers.get('Origin') not in (None,'http://127.0.0.1:8765'):return self.send({'error':'Origin rejected'},403)
+            if not allowed_origin(self.headers.get('Origin')):return self.send({'error':'Origin rejected: paneli http://127.0.0.1:8765 veya http://localhost:8765 adresinden açın.'},403)
             n=int(self.headers.get('Content-Length','0'))
             if n>15_000_000:return self.send({'error':'File too large'},413)
             x=json.loads(self.rfile.read(n))
