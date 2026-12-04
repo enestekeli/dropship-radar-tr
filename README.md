@@ -68,3 +68,6 @@ Arşiv açıksa yalnız izinli gezinme esnasında tamamlanmış image yanıtlar�
 
 ### Çok dilli metadata ve öncelik
 Kart başlığındaki açık aktiflik/tarih/sponsor etiketleri EN/DE/FR/ES/NL/TR için sınırlı kalıplarla ayrıştırılır; bilinmeyen veya çelişkili başlık değerleri boş kalır, mevcut değerler korunur. candidate_kind ve candidate_score yerel sezgisel sinyallerdir; ürün, satış ve kâr doğrulaması değildir. Öncelikli kapsam fiziksel aday ve puan >=50, sıralama puan azalan/ref artan; tüm kayıtlar kapsamı korunur. Reklamverenler öncelikli benzersiz ID sayısıyla sıralanır. Var olan kayıtlar okunurken yeniden zenginleştirilir, veri silinmez.
+
+### Akıllı keşif
+Panelden Akıllı planı önizle ile ülke başına öneri ve sorgu geçmişi görüntülenir. Akıllı modda özel anahtar kelime boş kalır; izin onayı ve kullanıcı başlatması gerekir. En fazla 21 sorgu, tek işçi; başarısız son sorgular önerilmez, otomatik yeniden deneme yoktur. Önceki görevlerin sorgu bazlı kazanımları bilinmiyorsa ölçülmemiş gösterilir. Yeni ülke/reklam kaydı ilk görüldüğü sorguya atfedilir. Kategori sorguları yerel çok dilli havuzdan, reklamveren sorguları mevcut adaylardan seçilir. Puanlar sezgiseldir ve satış göstergesi değildir.

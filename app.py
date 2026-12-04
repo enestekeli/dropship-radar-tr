@@ -4,7 +4,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from radar import report, csv_rows, xml_rows, now, normalize
 from discovery import supplier_leads
-from jobs import ScanManager
+from jobs import ScanManager, validate
+from smart_discovery import smart_report
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
 from intelligence import advertiser_index, seller_plan, history_summary, group_ads
@@ -122,7 +123,17 @@ class Handler(BaseHTTPRequestHandler):
                 if x.get('authorized') is not True:raise ValueError('Meta otomatik erişim izni onayı gerekli.')
                 plan=seller_plan(records('ads'),x.get('sellers'),x.get('countries'))
                 return self.send(SCAN.start(x,plan=plan))
-            if self.path=='/scan/start':return self.send(SCAN.start(x))
+            if self.path=='/scan/smart-preview':
+                return self.send(smart_report(records('ads'),records('scan_history'),x.get('countries'),x.get('queries',2)))
+            if self.path=='/scan/start':
+                if x.get('mode')=='smart':
+                    validate(x)
+                    if x.get('keyword','').strip():raise ValueError('Akıllı modda özel anahtar kelime boş olmalı')
+                    report=smart_report(records('ads'),records('scan_history'),x['countries'],x.get('queries',2))
+                    plan=[(p['country'],p['term']) for p in report['suggestions']]
+                    if not plan:raise ValueError('Uygun akıllı sorgu yok; manuel planı inceleyin')
+                    return self.send(SCAN.start(x,plan=plan))
+                return self.send(SCAN.start(x))
             if self.path=='/scan/stop':return self.send(SCAN.stop())
             if self.path=='/import':
                 kind=x['kind']; assert kind in ('ads','offers','market','products'),'Invalid kind'

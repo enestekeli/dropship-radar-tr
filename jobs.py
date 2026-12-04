@@ -1,5 +1,5 @@
 """Single local scan worker, cooperative cancellation, incremental persistence."""
-import threading
+import threading,time
 from uuid import uuid4
 from collections import deque
 from datetime import datetime, timezone
@@ -21,8 +21,8 @@ def validate(raw):
     keyword=raw.get('keyword','')
     if not isinstance(keyword,str) or len(keyword)>120:raise ValueError('Anahtar kelime en fazla 120 karakter.')
     mode=raw.get('mode','broad')
-    if mode not in ('broad','focused'):raise ValueError('Geçersiz keşif modu')
-    pool=FOCUSED_KEYWORDS if mode=='focused' else KEYWORDS
+    if mode not in ('broad','focused','smart'):raise ValueError('Geçersiz keşif modu')
+    pool=FOCUSED_KEYWORDS if mode in ('focused','smart') else KEYWORDS
     plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else pool[COUNTRIES[c]][:q])]
     return {'plan':plan,'scrolls':scrolls,'ollama':raw.get('ollama') is True,'archive':raw.get('archive') is True}
 
@@ -50,7 +50,16 @@ def browser_runner(config,stop,log,save,progress):
                         if row.get('media_files'):archived.add(key)
                     if fresh:
                         save(fresh);candidates.extend(fresh)
-                capture(page,country,term,None,config['scrolls'],cancelled=stop.is_set,on_batch=receive,archive=config.get('archive',False),log=log)
+                begun=time.monotonic();query_rows={}
+                def query_receive(batch):
+                    for row in batch:query_rows[(row['country'],row['ad_id'])]=row
+                    receive(batch)
+                try:
+                    capture(page,country,term,None,config['scrolls'],cancelled=stop.is_set,on_batch=query_receive,archive=config.get('archive',False),log=log)
+                except Exception:
+                    config['record_query'](country,term,list(query_rows.values()),'failed',time.monotonic()-begun)
+                    raise
+                config['record_query'](country,term,list(query_rows.values()),'cancelled' if stop.is_set() else 'completed',time.monotonic()-begun)
                 if not stop.is_set():progress()
                 log(f'{country} · {term}: toplam {len(seen)} benzersiz ülke/reklam kaydı')
                 if stop.wait(3):break
@@ -74,17 +83,19 @@ class ScanManager:
         self.save=save;self.runner=runner;self.on_finish=on_finish;self.known_keys=known_keys;self.baseline=set();self.media_keys=set();self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None
         self.logs=deque(maxlen=200);self.state={'status':'idle','done':0,'total':0,'captured':0,'error':None};self.keys=set()
     def snapshot(self):
-        with self.lock:return {**self.state,'logs':list(self.logs)}
+        with self.lock:return {**self.state,'query_results':list(self.state.get('query_results',[])),'logs':list(self.logs)}
     def log(self,message):
         with self.lock:self.logs.append(datetime.now(timezone.utc).strftime('%H:%M:%S UTC')+' '+str(message))
     def start(self,raw,plan=None):
         config=validate(raw)
-        if plan is not None:config['plan']=plan
+        if plan is not None:
+            if not 1<=len(plan)<=21:raise ValueError('Plan 1–21 sorgu olmalı')
+            config['plan']=plan
         with self.lock:
             if self.thread is not None and self.thread.is_alive():raise ValueError('Bir tarama zaten çalışıyor.')
             self.stop_event=threading.Event();self.logs.clear();self.keys.clear();self.media_keys.clear()
             self.baseline=set(self.known_keys()) if self.known_keys else set()
-            self.state={'status':'running','done':0,'total':len(config['plan']),'captured':0,'error':None,'new_records':0,'archived_records':0,'archive_enabled':config['archive'],'run_id':uuid4().hex,'started_at':datetime.now(timezone.utc).isoformat()}
+            self.state={'status':'running','done':0,'total':len(config['plan']),'captured':0,'error':None,'new_records':0,'archived_records':0,'archive_enabled':config['archive'],'query_results':[],'run_id':uuid4().hex,'started_at':datetime.now(timezone.utc).isoformat()}
             self.thread=threading.Thread(target=self.run,args=(config,self.stop_event),daemon=True)
             self.thread.start();return self.snapshot()
     def stop(self):
@@ -99,6 +110,14 @@ class ScanManager:
                 self.keys.update((r.get('country'),r.get('ad_id')) for r in rows);self.state['captured']=len(self.keys)
                 self.media_keys.update((r.get('country'),r.get('ad_id')) for r in rows if r.get('media_files'))
                 self.state['new_records']=len(self.keys-self.baseline);self.state['archived_records']=len(self.media_keys)
+        attributed=set()
+        def record_query(country,term,rows,status,elapsed):
+            keys={(r['country'],r['ad_id']) for r in rows};new=keys-self.baseline-attributed;attributed.update(keys)
+            priority={(r['country'],r['ad_id']) for r in rows if r.get('candidate_kind')=='physical_candidate' and r.get('candidate_score',0)>=50}
+            item={'country':country,'term':term,'status':status,'seconds':round(elapsed,2),'captured':len(keys),'new_records':len(new),'new_priority':len(new & priority),'archived':sum(bool(r.get('media_files')) for r in rows)}
+            with self.lock:self.state['query_results'].append(item)
+            self.log(f"Sorgu verimi: {item['captured']} kayıt · {item['new_records']} yeni · {item['new_priority']} yeni öncelikli")
+        config['record_query']=record_query
         def progress():
             with self.lock:self.state['done']+=1
         try:
