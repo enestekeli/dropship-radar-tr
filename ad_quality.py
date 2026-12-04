@@ -5,6 +5,7 @@ from datetime import datetime, date
 from urllib.parse import urlsplit, parse_qs, urlunsplit
 from radar import checked_url, normalize
 from media_archive import clean_names, path_for
+from metadata import metadata, candidate_evidence
 
 MONTHS={name:i for i,name in enumerate('jan feb mar apr may jun jul aug sep oct nov dec'.split(),1)}
 DATE_RE=re.compile(r'^Started running on (\d{1,2}) ([A-Za-z]+) (\d{4})$',re.I)
@@ -44,17 +45,7 @@ def extract_fields(ad):
     raw=str(ad.get('raw_text') or '')
     lines=[s.strip() for s in raw.replace('\u200b','').splitlines() if s.strip()]
     out=dict(ad)
-    advertiser=''; start=''; active=''; versions=None; sponsored=None
-    for i,line in enumerate(lines):
-        if i<8 and line.lower() in ('active','inactive') and not active:active='yes' if line.lower()=='active' else 'no'
-        m=DATE_RE.fullmatch(line)
-        if m and i<12:
-            try:start=date(int(m[3]),MONTHS[m[2].lower()[:3]],int(m[1])).isoformat()
-            except (KeyError,ValueError):pass
-        m=GROUP_RE.fullmatch(line)
-        if m and i<20:versions=int(m[1])
-        if line.lower()=='sponsored' and i>0 and sponsored is None:
-            sponsored=i;advertiser=lines[i-1]
+    advertiser,start,active,versions,sponsored=metadata(lines)
     for k,v in [('advertiser',advertiser),('start_date',start),('active',active)]:
         if not out.get(k) and v:out[k]=v
     if not out.get('creative_ad_count') and versions is not None:out['creative_ad_count']=versions
@@ -85,6 +76,8 @@ def extract_fields(ad):
     elif sponsored is None or not out.get('ad_copy'):tag='unclear'
     else:tag='review_candidate'
     out['discovery_tag']=tag
+    out['app_store_evidence']=app_link and bool(APP_NAME.search(str(out.get('advertiser',''))) or re.search(r'\b(?:install now|download the app|installieren)\b',raw,re.I))
+    out.update(candidate_evidence(out))
     return out
 
 def quality_report(ads):
@@ -96,4 +89,4 @@ def quality_report(ads):
     sellers=Counter(a.get('advertiser') for a in ads if a.get('advertiser'))
     hashes=Counter(a['copy_hash'] for a in ads if a.get('copy_hash'))
     fields=('raw_text','advertiser','start_date','active','landing_urls','image_urls','media_files','copy_hash')
-    return {'total':len(ads),'unique_ad_ids':len(by_id),'multi_country_ids':sum(len(c)>1 for c in by_id.values()),'fields':{k:sum(bool(a.get(k)) if k!='media_files' else any(path_for(n) for n in a.get(k,[])) for a in ads) for k in fields},'tags':dict(counts),'top_advertisers':[{'name':n,'count':c} for n,c in sellers.most_common(15)],'copy_groups':sum(v>1 for v in hashes.values()),'unique_copy_hashes':len(hashes)}
+    return {'total':len(ads),'unique_ad_ids':len(by_id),'multi_country_ids':sum(len(c)>1 for c in by_id.values()),'fields':{k:sum(bool(a.get(k)) if k!='media_files' else any(path_for(n) for n in a.get(k,[])) for a in ads) for k in fields},'tags':dict(counts),'candidate_kinds':dict(Counter(a['candidate_kind'] for a in ads)),'priority_count':sum(a['candidate_kind']=='physical_candidate' and a['candidate_score']>=50 for a in ads),'top_advertisers':[{'name':n,'count':c} for n,c in sellers.most_common(15)],'copy_groups':sum(v>1 for v in hashes.values()),'unique_copy_hashes':len(hashes)}

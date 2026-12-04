@@ -16,8 +16,8 @@ def advertiser_index(ads):
         countries=sorted({a['country'] for a in rows if a.get('country') in COUNTRIES})
         tags=Counter(a['discovery_tag'] for a in rows)
         tag=tags.most_common(1)[0][0]
-        result.append({'key':key,'name':rows[0]['advertiser'],'countries':countries,'records':len(rows),'unique_ids':len(ids),'copy_groups':len(copies),'tag':tag,'with_links':sum(bool(a.get('landing_urls')) for a in rows),'with_images':sum(bool(a.get('image_urls')) for a in rows),'latest_seen':max((str(a.get('observed_at') or '') for a in rows),default='')})
-    return sorted(result,key=lambda a:(a['tag']!='review_candidate',-a['copy_groups'],-a['unique_ids'],a['key']))
+        result.append({'key':key,'name':rows[0]['advertiser'],'countries':countries,'records':len(rows),'unique_ids':len(ids),'copy_groups':len(copies),'tag':tag,'priority_ads':len({str(a['ad_id']) for a in rows if a.get('ad_id') and a['candidate_kind']=='physical_candidate' and a['candidate_score']>=50}),'with_links':sum(bool(a.get('landing_urls')) for a in rows),'with_images':sum(bool(a.get('image_urls')) for a in rows),'latest_seen':max((str(a.get('observed_at') or '') for a in rows),default='')})
+    return sorted(result,key=lambda a:(a['tag']!='review_candidate',-a['priority_ads'],-a['copy_groups'],-a['unique_ids'],a['key']))
 
 def seller_plan(ads,keys,countries):
     if not isinstance(keys,list) or not 1<=len(keys)<=5 or any(not isinstance(k,str) for k in keys):raise ValueError('1–5 reklamveren seçin')

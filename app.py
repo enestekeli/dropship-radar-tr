@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 offset=x.get('offset',0);limit=x.get('limit',40)
                 if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Parti aralığı geçersiz (1–500)')
                 scope=x.get('scope','all');advertiser=x.get('advertiser','')
-                if scope not in ('all','candidates') or not isinstance(advertiser,str) or len(advertiser)>120:raise ValueError('Araştırma filtresi geçersiz')
+                if scope not in ('all','candidates','priority') or not isinstance(advertiser,str) or len(advertiser)>120:raise ValueError('Araştırma filtresi geçersiz')
                 packet=make_packet(records('ads'),offset,limit,scope,advertiser)
                 if not packet['ads']:raise ValueError('Bu aralıkta reklam yok')
                 store('research_batch',[packet]);return self.send(packet)
