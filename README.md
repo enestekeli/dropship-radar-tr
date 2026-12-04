@@ -71,3 +71,6 @@ Kart başlığındaki açık aktiflik/tarih/sponsor etiketleri EN/DE/FR/ES/NL/TR
 
 ### Akıllı keşif
 Panelden Akıllı planı önizle ile ülke başına öneri ve sorgu geçmişi görüntülenir. Akıllı modda özel anahtar kelime boş kalır; izin onayı ve kullanıcı başlatması gerekir. En fazla 21 sorgu, tek işçi; başarısız son sorgular önerilmez, otomatik yeniden deneme yoktur. Önceki görevlerin sorgu bazlı kazanımları bilinmiyorsa ölçülmemiş gösterilir. Yeni ülke/reklam kaydı ilk görüldüğü sorguya atfedilir. Kategori sorguları yerel çok dilli havuzdan, reklamveren sorguları mevcut adaylardan seçilir. Puanlar sezgiseldir ve satış göstergesi değildir.
+
+### Ürün radarı
+Yerel aday kümeleri: aynı reklam ID veya aynı reklamveren + her kayıtta tek ve aynı ürün URL'si. İzleme parametreleri temizlenir, varyant ve diğer parametreler korunur. Aynı görsel dosyası, algısal dHash (isteğe bağlı Pillow), benzer metin yalnız inceleme önerisidir, otomatik birleştirme değildir. İsteğe bağlı kurulum: python -m pip install Pillow (Python sürümünüzle uyumlu paket mevcutsa). Pillow yoksa tam dosya eşleşmesi ve metin çalışır. Puanlar kanıt kapsamı, gözlem süresi, farklı ID/metin ve ülke sayısını gösterir; satış/kâr tahmini değildir. Eski veritabanı değişmez. En fazla 200000 karşılaştırma, 2000 görsel dosyası, 300 öneri gösterimi; sınır panelde belirtilir.

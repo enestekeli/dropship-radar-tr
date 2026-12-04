@@ -6,6 +6,7 @@ from radar import report, csv_rows, xml_rows, now, normalize
 from discovery import supplier_leads
 from jobs import ScanManager, validate
 from smart_discovery import smart_report
+from product_radar import build_radar
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
 from intelligence import advertiser_index, seller_plan, history_summary, group_ads
@@ -71,6 +72,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/':return self.send((ROOT/'index.html').read_text(encoding='utf-8'),typ='text/html')
         if self.path=='/stats':return self.send({k:len(records(k)) for k in ('ads','offers','market','products')})
+        if self.path=='/ads/product-radar':return self.send(build_radar(records('ads')))
         if self.path=='/ads/advertisers':return self.send(advertiser_index(records('ads')))
         if self.path=='/ads/history':return self.send({'days':history_summary(raw_records('ads')),'runs':records('scan_history')[-30:][::-1]})
         if self.path=='/ads/groups':
