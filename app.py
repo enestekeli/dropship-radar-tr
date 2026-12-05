@@ -7,6 +7,7 @@ from discovery import supplier_leads
 from jobs import ScanManager, validate
 from smart_discovery import smart_report
 from product_radar import build_radar
+from query_relevance import observations
 from opportunity_v3 import CATEGORIES,category_plan,enrich_radar,opportunity_packet,validate_opportunity,opportunity_status,scenario
 from research_v2 import identity_packet,validate_identity,catalog,market_packet,validate_market
 from external_research import make_packet, validate_result
@@ -54,6 +55,7 @@ def store_scan(rows):
         for row in rows:
             previous=old.get((row.get('country'),row.get('ad_id')), {})
             item={**previous,**row}
+            item['category_queries']=list(dict.fromkeys(observations(previous)+observations(row)))[:50]
             for key in ('landing_urls','image_urls','media_files'):
                 item[key]=list(dict.fromkeys((row.get(key) or [])+(previous.get(key) or [])))[:20]
             if previous:

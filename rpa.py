@@ -9,6 +9,7 @@ from radar import now
 from ad_quality import extract_fields
 from media_archive import save_png
 from loaded_images import LoadedImages
+from access_control import AccessBlocked
 
 FIELDS=['ad_id','country','keyword','advertiser','start_date','active','product','original_name','category','problem','confidence','review_required','url','source_url','raw_text','observed_at','ad_copy','creative_ad_count','copy_hash','discovery_tag','landing_urls','display_domains','image_urls','media_files']
 ID_RE=re.compile(r'(?:Library ID|Library identifier|Bibliothek-ID|Bibliotheks-ID|ID de la bibliothèque|ID de biblioteca|Bibliotheek-ID|Kütüphane Kodu|Kütüphane Kimliği)\s*[:#]?\s*(\d+)',re.I)
@@ -23,7 +24,7 @@ def access_reason(status,url,body):
     if match:return 'Sayfa metninde engel/doğrulama sinyali: '+match.group(0)
     return None
 
-def save_diagnostic(page,status,reason):
+def save_diagnostic(page,status,reason,response=None):
     # Local only. Never log URL query parameters or entire page text.
     folder=Path(__file__).resolve().parent/'captures'/'diagnostics'
     folder.mkdir(parents=True,exist_ok=True)
@@ -32,6 +33,18 @@ def save_diagnostic(page,status,reason):
     metadata=folder/(stem+'.json')
     parsed=urlsplit(page.url)
     info={'http_status':status,'reason':reason,'path':parsed.path,'observed_at':now(),'screenshot':None}
+    if response is not None:
+        try:
+            target=urlsplit(response.url)
+            info['response_host']=target.hostname
+            info['response_path']=target.path
+            info['status_text']=str(response.status_text)[:120]
+            headers=response.headers
+            info['content_type']=str(headers.get('content-type',''))[:120]
+            info['retry_after']=str(headers.get('retry-after',''))[:120] or None
+        except Exception as e:
+            info['response_metadata_error']=type(e).__name__
+    info['access_policy']='stop_no_retry'
     try:
         page.screenshot(path=str(screenshot),timeout=10000)
         info['screenshot']=screenshot.name
@@ -93,6 +106,13 @@ def _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,archive,lo
     url='https://www.facebook.com/ads/library/?'+urlencode({'active_status':'active','ad_type':'all','country':country,'q':keyword,'search_type':'keyword_unordered'})
     if cancelled():return []
     response=page.goto(url,wait_until='domcontentloaded',timeout=60000)
+    status=response.status if response else None
+    # Refuse before processing cards, even if the error response renders content.
+    reason=access_reason(status,page.url,'')
+    if reason:
+        try:diagnostic=save_diagnostic(page,status,reason,response)
+        except Exception as e:diagnostic='Teşhis kaydedilemedi: '+type(e).__name__
+        raise AccessBlocked(reason,status,diagnostic)
     page.wait_for_timeout(3000)
     seen={};media_counts={}
     if log:log('Görsel arşivi: '+('AÇIK' if archive else 'KAPALI'))
@@ -103,10 +123,10 @@ def _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,archive,lo
         reason=access_reason(status,page.url,body)
         if reason:
             try:
-                diagnostic=save_diagnostic(page,status,reason)
+                diagnostic=save_diagnostic(page,status,reason,response)
             except Exception as e:
                 diagnostic='Teşhis kaydedilemedi: '+type(e).__name__
-            raise RuntimeError(f'Erişim kontrolü: {reason}; tarama durduruldu. Teşhis: {diagnostic}')
+            raise AccessBlocked(reason,status,diagnostic)
         if selector:
             cards=page.locator(selector)
         else:

@@ -80,3 +80,5 @@ Yerel aday kümeleri: aynı reklam ID veya aynı reklamveren + her kayıtta tek 
 
 ### V3 ticari fırsat akışı
 Kategori odaklı tarama (8 kategori, 8 ülke, tek görev, en fazla 21 sorgu) → Ürün radarı V3 ön eleme → Ürün tanımlama V3 kapsamı → Türkiye fırsatları ön kontrol paketi → kullanıcı maliyet senaryosu → derin araştırma paketi. Kelime eşleşmeleri yalnız öncelik sinyalidir, ham reklam silinmez. Harici model kaynakları doğrulanmış teklifler değildir. 100 puanlık ağırlıklar tedarik 25, problem 20, marj 20, rekabet 15, kreatif 10, yabancı reklam 5, lojistik 5. Bilinmeyen kriterler null; eksik kanıt ile nihai puan verilmez. Kullanıcı maliyetleri ayrı tutulur. V1/V2 akışları korunur. Meta izin ve tek tarama sınırı değişmez.
+
+V3 kategori sorgularında reklam metni ve harici ürün URL yolu ile konservatif alaka kontrolü yapılır. Eşleşmeyen ve belirsiz kayıtlar ham veride kalır, varsayılan V3 aday paketine girmez. Sorgu veriminde alaka yüzdesi ölçülür. HTTP erişim reddinde tarama durur, yeniden deneme veya alternatif erişim uygulanmaz; yerel teşhiste yanıt durumu, yol, içerik türü ve varsa Retry-After kaydedilir.

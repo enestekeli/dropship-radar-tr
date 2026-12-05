@@ -7,6 +7,7 @@ from smart_discovery import query_history
 from external_research import require, string, array, money
 from research_v2 import digest, market_packet, validate_market, MARKET
 from radar import now
+from query_relevance import relevance_summary
 
 # Terms are product/problem queries, not promotion words. Categories rotate across countries.
 CATEGORIES={
@@ -81,9 +82,17 @@ def screen(text,physical=True):
 def enrich_radar(radar):
     out=[]
     for g in radar['clusters']:
-        text=' '.join([g['title'],*g.get('product_urls',[]),*(str(a.get('ad_copy') or '') for a in g['ads'])])
+        rows=[{**a,'query_relevance':relevance_summary(a)} for a in g['ads']]
+        tracked=[a for a in rows if a['query_relevance']['state']!='untracked']
+        matched=[a for a in tracked if a['query_relevance']['state']=='relevant']
+        useful=matched if tracked else rows
+        text=' '.join([*(str(a.get('ad_copy') or '') for a in useful),*(str(u) for a in useful for u in (a.get('landing_urls') or []))]) if tracked else ' '.join([g['title'],*g.get('product_urls',[]),*(str(a.get('ad_copy') or '') for a in rows)])
         v=screen(text,g['physical_candidate'])
-        out.append({**g,'v3':v})
+        if tracked and not matched:
+            all_unmatched=all(a['query_relevance']['state']=='unmatched' for a in tracked)
+            v.update(state='deprioritized' if all_unmatched else 'review',priority_score=0,reason='Kategori sorgusuyla metin eşleşmesi yok' if all_unmatched else 'Sorgu alakası belirsiz')
+        v['query_relevance']={'tracked':len(tracked),'relevant':len(matched),'unmatched':sum(a['query_relevance']['state']=='unmatched' for a in tracked),'uncertain':sum(a['query_relevance']['state']=='uncertain' for a in tracked)}
+        out.append({**g,'ads':rows,'v3':v})
     order={'priority':0,'review':1,'deprioritized':2}
     out.sort(key=lambda g:(order[g['v3']['state']],-g['v3']['priority_score'],-g['score'],g['id']))
     return {**radar,'clusters':out,'v3_counts':dict(Counter(g['v3']['state'] for g in out))}

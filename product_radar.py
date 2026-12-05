@@ -118,7 +118,7 @@ def summarize(group,reason):
            'distinct_ads':min(20,5*len(ids)),'distinct_copies':min(10,2*len(copies)),
            'countries':min(10,5*len(countries)),'observed_active_span':min(15,(longest or 0)//4),
            'product_link':10 if urls else 0,'local_creative':5 if files else 0}
-    return {'id':sha256('|'.join(refs).encode()).hexdigest()[:20],'title':title,'reason':reason,'score':sum(parts.values()),'score_parts':parts,'records':len(rows),'unique_ids':len(ids),'active_ids':len(active),'countries':countries,'advertisers':advertisers,'longest_observed_days':longest,'distinct_copies':len(copies),'media_files':files,'product_urls':urls,'physical_candidate':physical,'reviewed_names':reviewed,'refs':refs,'ads':[{'ref':ad_ref(a),**{k:a.get(k) for k in ('url','advertiser','country','start_date','active','observed_at','candidate_kind','candidate_score','landing_urls','media_files','ad_copy')}} for a in rows]}
+    return {'id':sha256('|'.join(refs).encode()).hexdigest()[:20],'title':title,'reason':reason,'score':sum(parts.values()),'score_parts':parts,'records':len(rows),'unique_ids':len(ids),'active_ids':len(active),'countries':countries,'advertisers':advertisers,'longest_observed_days':longest,'distinct_copies':len(copies),'media_files':files,'product_urls':urls,'physical_candidate':physical,'reviewed_names':reviewed,'refs':refs,'ads':[{'ref':ad_ref(a),**{k:a.get(k) for k in ('url','advertiser','country','start_date','active','observed_at','candidate_kind','candidate_score','landing_urls','media_files','ad_copy','category_queries')}} for a in rows]}
 
 def build_radar(ads):
     visual_cache={};by_id=defaultdict(list);excluded=0

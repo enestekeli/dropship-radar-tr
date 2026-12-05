@@ -4,6 +4,8 @@ from uuid import uuid4
 from collections import deque
 from datetime import datetime, timezone
 from discovery import COUNTRIES, KEYWORDS, FOCUSED_KEYWORDS, extract_product
+from access_control import AccessBlocked
+from query_relevance import relevance, observations
 
 def validate(raw):
     if not isinstance(raw,dict) or raw.get('authorized') is not True:
@@ -24,7 +26,7 @@ def validate(raw):
     if mode not in ('broad','focused','smart','category'):raise ValueError('Geçersiz keşif modu')
     pool=FOCUSED_KEYWORDS if mode in ('focused','smart','category') else KEYWORDS
     plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else pool[COUNTRIES[c]][:q])]
-    return {'plan':plan,'scrolls':scrolls,'ollama':raw.get('ollama') is True,'archive':raw.get('archive') is True}
+    return {'plan':plan,'mode':mode,'scrolls':scrolls,'ollama':raw.get('ollama') is True,'archive':raw.get('archive') is True}
 
 def browser_runner(config,stop,log,save,progress):
     # Import only in the worker: panel and tests can run without a browser.
@@ -43,10 +45,11 @@ def browser_runner(config,stop,log,save,progress):
                 def receive(batch):
                     fresh=[]
                     for row in batch:
+                        if config.get('mode')=='category':row={**row,'category_queries':[term]}
                         key=(row['country'],row['ad_id'])
                         if key not in seen:
                             seen.add(key);fresh.append(row)
-                        elif row.get('media_files') and key not in archived:fresh.append(row)
+                        elif config.get('mode')=='category' or (row.get('media_files') and key not in archived):fresh.append(row)
                         if row.get('media_files'):archived.add(key)
                     if fresh:
                         save(fresh);candidates.extend(fresh)
@@ -115,9 +118,12 @@ class ScanManager:
             keys={(r['country'],r['ad_id']) for r in rows};new=keys-self.baseline-attributed;attributed.update(keys)
             priority={(r['country'],r['ad_id']) for r in rows if r.get('candidate_kind')=='physical_candidate' and r.get('candidate_score',0)>=50}
             from opportunity_v3 import screen
-            opportunity={(r['country'],r['ad_id']) for r in rows if screen(r.get('ad_copy') or r.get('raw_text',''),r.get('candidate_kind')=='physical_candidate')['state']=='priority'}
-            item={'new_opportunity':len(new & opportunity),'country':country,'term':term,'status':status,'seconds':round(elapsed,2),'captured':len(keys),'new_records':len(new),'new_priority':len(new & priority),'archived':sum(bool(r.get('media_files')) for r in rows)}
+            relevance_rows=[relevance(r,term) for r in rows] if config.get('mode')=='category' else []
+            relevant_keys={(r['country'],r['ad_id']) for r,rel in zip(rows,relevance_rows) if rel['state']=='relevant'}
+            opportunity={(r['country'],r['ad_id']) for r in rows if screen(r.get('ad_copy') or r.get('raw_text',''),r.get('candidate_kind')=='physical_candidate')['state']=='priority' and (config.get('mode')!='category' or (r['country'],r['ad_id']) in relevant_keys)}
+            item={'relevant':sum(x['state']=='relevant' for x in relevance_rows) if relevance_rows else None,'unmatched':sum(x['state']=='unmatched' for x in relevance_rows) if relevance_rows else None,'uncertain':sum(x['state']=='uncertain' for x in relevance_rows) if relevance_rows else None,'relevance_pct':round(100*len(relevant_keys)/len(keys),1) if relevance_rows and keys else None,'new_opportunity':len(new & opportunity),'country':country,'term':term,'status':status,'seconds':round(elapsed,2),'captured':len(keys),'new_records':len(new),'new_priority':len(new & priority),'archived':sum(bool(r.get('media_files')) for r in rows)}
             with self.lock:self.state['query_results'].append(item)
+            if relevance_rows:self.log(f"Sorgu alakası: {item['relevant']} eşleşen · {item['unmatched']} eşleşmeyen · {item['uncertain']} belirsiz · %{item['relevance_pct']}")
             self.log(f"Sorgu verimi: {item['captured']} kayıt · {item['new_records']} yeni · {item['new_priority']} yeni öncelikli · {item['new_opportunity']} V3 adayı")
         config['record_query']=record_query
         def progress():
@@ -126,6 +132,9 @@ class ScanManager:
             self.log('Tarama başladı.')
             self.runner(config,stop,self.log,save,progress)
             with self.lock:self.state['status']='cancelled' if stop.is_set() else 'completed'
+        except AccessBlocked as e:
+            with self.lock:self.state.update(status='failed',error=str(e)[:400],error_code='access_blocked',http_status=e.status,diagnostic=e.diagnostic)
+            self.log('Erişim reddedildi; otomatik tekrar yok. Meta izin/erişim durumunu doğrulayın.')
         except Exception as e:
             with self.lock:self.state.update(status='failed',error=str(e)[:400])
             self.log('Tarama durdu: '+str(e)[:400])
