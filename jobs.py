@@ -21,8 +21,8 @@ def validate(raw):
     keyword=raw.get('keyword','')
     if not isinstance(keyword,str) or len(keyword)>120:raise ValueError('Anahtar kelime en fazla 120 karakter.')
     mode=raw.get('mode','broad')
-    if mode not in ('broad','focused','smart'):raise ValueError('Geçersiz keşif modu')
-    pool=FOCUSED_KEYWORDS if mode in ('focused','smart') else KEYWORDS
+    if mode not in ('broad','focused','smart','category'):raise ValueError('Geçersiz keşif modu')
+    pool=FOCUSED_KEYWORDS if mode in ('focused','smart','category') else KEYWORDS
     plan=[(c,k) for c in countries for k in ([keyword.strip()] if keyword.strip() else pool[COUNTRIES[c]][:q])]
     return {'plan':plan,'scrolls':scrolls,'ollama':raw.get('ollama') is True,'archive':raw.get('archive') is True}
 

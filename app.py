@@ -7,6 +7,7 @@ from discovery import supplier_leads
 from jobs import ScanManager, validate
 from smart_discovery import smart_report
 from product_radar import build_radar
+from opportunity_v3 import CATEGORIES,category_plan,enrich_radar,opportunity_packet,validate_opportunity,opportunity_status,scenario
 from research_v2 import identity_packet,validate_identity,catalog,market_packet,validate_market
 from external_research import make_packet, validate_result
 from ad_quality import extract_fields, quality_report
@@ -37,7 +38,7 @@ def raw_records(kind):
 
 def records(kind):
     rows=raw_records(kind)
-    if kind in ('research_batch','research_result','identity_batch','identity_result','market_batch','market_result'):
+    if kind in ('research_batch','research_result','identity_batch','identity_result','market_batch','market_result','opportunity_batch','opportunity_result'):
         return list({r['batch_id']:r for r in rows}.values())
     if kind=='ads':
         return [extract_fields(r) for r in {(r.get('country',''),r.get('ad_id') or r.get('url') or str(i)):r for i,r in enumerate(rows)}.values()]
@@ -81,7 +82,9 @@ class Handler(BaseHTTPRequestHandler):
             batch=next((r for r in records('identity_batch') if r['batch_id']==key),None)
             if not batch:return self.send({'error':'Kimlik partisi bulunamadı'},404)
             return self.send_bytes(bundle(batch),'application/zip','identity-'+key+'.zip')
-        if self.path=='/ads/product-radar':return self.send(build_radar(records('ads')))
+        if self.path=='/ads/product-radar':return self.send(enrich_radar(build_radar(records('ads'))))
+        if self.path=='/research/v3/status':return self.send(opportunity_status(catalog(records('identity_result'),records('market_result')),records('opportunity_result'),records('opportunity_scenario')))
+        if self.path=='/scan/categories':return self.send([{'id':k,'name':v[0]} for k,v in CATEGORIES.items()])
         if self.path=='/ads/advertisers':return self.send(advertiser_index(records('ads')))
         if self.path=='/ads/history':return self.send({'days':history_summary(raw_records('ads')),'runs':records('scan_history')[-30:][::-1]})
         if self.path=='/ads/groups':
@@ -116,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
             if n>15_000_000:return self.send({'error':'File too large'},413)
             x=json.loads(self.rfile.read(n))
             if self.path=='/research/v2/identity/export':
-                packet=identity_packet(build_radar(records('ads')),records('identity_result'),x.get('limit',20),x.get('scope','physical'))
+                packet=identity_packet(enrich_radar(build_radar(records('ads'))),records('identity_result'),x.get('limit',20),x.get('scope','physical'))
                 if not packet['ads']:raise ValueError('Bu kapsamda incelenmemiş reklam kalmadı')
                 store('identity_batch',[packet]);return self.send(packet)
             if self.path=='/research/v2/identity/import':
@@ -132,6 +135,19 @@ class Handler(BaseHTTPRequestHandler):
                     if old and old['products']!=result['products'] or old and old['skipped_refs']!=result['skipped_refs']:raise ValueError('İçe aktarılmış kimlik partisi değiştirilemez; eski ürün bağlantıları korunuyor')
                     if not old:store('identity_result',[result])
                 return self.send({'products':len(result['products']),'skipped':len(result['skipped_refs'])})
+            if self.path=='/research/v3/export':
+                packet=opportunity_packet(catalog(records('identity_result'),records('market_result')),x.get('product_ids'),x.get('stage','quick'),records('opportunity_result'))
+                store('opportunity_batch',[packet]);return self.send(packet)
+            if self.path=='/research/v3/import':
+                batch=next((r for r in records('opportunity_batch') if r['batch_id']==x.get('batch_id')),None)
+                if batch is None:raise ValueError('V3 araştırma partisi bulunamadı')
+                result=validate_opportunity(x,batch);store('opportunity_result',[result]);return self.send({'products':len(result['results']),'stage':result['stage']})
+            if self.path=='/research/v3/scenario':
+                pid=x.get('product_id')
+                if not any(p['product_id']==pid for p in catalog(records('identity_result'))):raise ValueError('Bilinmeyen ürün')
+                cost=scenario(x.get('scenario'));store('opportunity_scenario',[{'product_id':pid,'scenario':cost}]);return self.send(cost)
+            if self.path=='/scan/category-preview':
+                return self.send({'suggestions':category_plan(x.get('countries'),x.get('queries',2),x.get('categories'),records('scan_history'))})
             if self.path=='/research/v2/market/export':
                 packet=market_packet(catalog(records('identity_result'),records('market_result')),x.get('product_ids'))
                 store('market_batch',[packet]);return self.send(packet)
@@ -162,6 +178,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/scan/smart-preview':
                 return self.send(smart_report(records('ads'),records('scan_history'),x.get('countries'),x.get('queries',2)))
             if self.path=='/scan/start':
+                if x.get('mode')=='category':
+                    validate(x)
+                    if x.get('keyword','').strip():raise ValueError('Kategori modunda özel anahtar kelime boş olmalı')
+                    plan=category_plan(x.get('countries'),x.get('queries',2),x.get('categories'),records('scan_history'))
+                    if not plan:raise ValueError('Uygun kategori sorgusu yok')
+                    return self.send(SCAN.start(x,plan=[(p['country'],p['term']) for p in plan]))
                 if x.get('mode')=='smart':
                     validate(x)
                     if x.get('keyword','').strip():raise ValueError('Akıllı modda özel anahtar kelime boş olmalı')

@@ -13,10 +13,11 @@ def digest(obj):
 
 def identity_packet(radar,prior,limit=20,scope='physical'):
     require(type(limit) is int and 1<=limit<=40,'Parti 1–40 küme olmalı')
-    require(scope in ('physical','unclear','all'),'Kapsam geçersiz')
+    require(scope in ('physical','unclear','all','opportunity'),'Kapsam geçersiz')
     covered={r for b in prior for p in b['products'] for r in p['ad_refs']}|{s['ref'] for b in prior for s in b['skipped_refs']}
     groups=[]
     for g in radar['clusters']:
+        if scope=='opportunity' and g.get('v3',{}).get('state')!='priority':continue
         if scope=='physical' and not g['physical_candidate']:continue
         if scope=='unclear' and g['physical_candidate']:continue
         rows=[a for a in g['ads'] if a['ref'] not in covered]
@@ -25,13 +26,13 @@ def identity_packet(radar,prior,limit=20,scope='physical'):
     for g,rows in groups:
         if len(selected)>=limit or budget<=0:break
         rows=rows[:budget];budget-=len(rows)
-        selected.append({'cluster_id':g['id'],'title':g['title'],'score':g['score'],'reason':g['reason'],'refs':[a['ref'] for a in rows]})
+        selected.append({'cluster_id':g['id'],'title':g['title'],'score':g['score'],'reason':g['reason'],'v3_screen':g.get('v3',{}),'refs':[a['ref'] for a in rows]})
         ads.extend({**a,'ad_copy':str(a.get('ad_copy') or '')[:4000]} for a in rows)
     ids={g['cluster_id'] for g in selected}
     existing=[{'product_id':p['product_id'],'name':p['name'],'identity':p['identity']} for b in prior for p in b['products']]
     payload={'clusters':selected,'ads':ads,'existing_products':existing,'suggestions':[s for s in radar['suggestions'] if s['left'] in ids and s['right'] in ids]}
     key=digest(payload)
-    return {'schema':IDENTITY,'batch_id':key,'created_at':now(),'scope':scope,'available_clusters':len(groups),'count':len(ads),'instructions':IDENTITY_PROMPT,**payload,'result_template':{'schema':IDENTITY,'batch_id':key,'products':[{'name':'Türkçe ürün adı','identity':'Model ve işlev','ad_refs':['COPY_REF'],'aliases':[],'reason':'Kanıt gerekçesi','confidence':'medium','suitability':'caution','risks':[],'existing_product_id':None}],'skipped_refs':[{'ref':'COPY_REF','reason':'Belirsiz'}]}}
+    return {'schema':IDENTITY,'batch_id':key,'created_at':now(),'scope':scope,'available_clusters':len(groups),'count':len(ads),'instructions':IDENTITY_PROMPT+(' V3: problem çözen, küçük/hafif, bedensiz, markadan bağımsız ve gösterilebilir ürünleri önceliklendir. Sıradan giyim, saat, kozmetik/takviye, yüksek iade ve güvenlik risklerini uygunlukta düşür. Belirsiz faydayı uydurma; reklam sinyali kesin ticari fırsat değildir.' if scope=='opportunity' else ''),**payload,'result_template':{'schema':IDENTITY,'batch_id':key,'products':[{'name':'Türkçe ürün adı','identity':'Model ve işlev','ad_refs':['COPY_REF'],'aliases':[],'reason':'Kanıt gerekçesi','confidence':'medium','suitability':'caution','risks':[],'existing_product_id':None}],'skipped_refs':[{'ref':'COPY_REF','reason':'Belirsiz'}]}}
 
 def validate_identity(data,batch):
     require(isinstance(data,dict) and data.get('schema')==IDENTITY and data.get('batch_id')==batch['batch_id'],'Kimlik dosyası veya parti geçersiz')
