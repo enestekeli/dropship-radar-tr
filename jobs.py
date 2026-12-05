@@ -114,9 +114,11 @@ class ScanManager:
         def record_query(country,term,rows,status,elapsed):
             keys={(r['country'],r['ad_id']) for r in rows};new=keys-self.baseline-attributed;attributed.update(keys)
             priority={(r['country'],r['ad_id']) for r in rows if r.get('candidate_kind')=='physical_candidate' and r.get('candidate_score',0)>=50}
-            item={'country':country,'term':term,'status':status,'seconds':round(elapsed,2),'captured':len(keys),'new_records':len(new),'new_priority':len(new & priority),'archived':sum(bool(r.get('media_files')) for r in rows)}
+            from opportunity_v3 import screen
+            opportunity={(r['country'],r['ad_id']) for r in rows if screen(r.get('ad_copy') or r.get('raw_text',''),r.get('candidate_kind')=='physical_candidate')['state']=='priority'}
+            item={'new_opportunity':len(new & opportunity),'country':country,'term':term,'status':status,'seconds':round(elapsed,2),'captured':len(keys),'new_records':len(new),'new_priority':len(new & priority),'archived':sum(bool(r.get('media_files')) for r in rows)}
             with self.lock:self.state['query_results'].append(item)
-            self.log(f"Sorgu verimi: {item['captured']} kayıt · {item['new_records']} yeni · {item['new_priority']} yeni öncelikli")
+            self.log(f"Sorgu verimi: {item['captured']} kayıt · {item['new_records']} yeni · {item['new_priority']} yeni öncelikli · {item['new_opportunity']} V3 adayı")
         config['record_query']=record_query
         def progress():
             with self.lock:self.state['done']+=1
