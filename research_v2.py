@@ -3,6 +3,7 @@ import hashlib,json
 from collections import Counter
 from datetime import date
 from radar import now,normalize
+from diverse_discovery import diverse_groups,cluster_family,FAMILIES
 from external_research import require,string,array,validate_result,VERSION as LEGACY_VERSION
 IDENTITY='dropship-identity-v2'
 MARKET='dropship-market-v2'
@@ -22,17 +23,19 @@ def identity_packet(radar,prior,limit=20,scope='physical'):
         if scope=='unclear' and g['physical_candidate']:continue
         rows=[a for a in g['ads'] if a['ref'] not in covered]
         if rows:groups.append((g,rows))
+    available=len(groups)
+    if scope=='opportunity':groups=diverse_groups(groups,covered,limit,radar['clusters'])
     selected=[];ads=[];budget=150
     for g,rows in groups:
         if len(selected)>=limit or budget<=0:break
         rows=rows[:budget];budget-=len(rows)
-        selected.append({'cluster_id':g['id'],'title':g['title'],'score':g['score'],'reason':g['reason'],'v3_screen':g.get('v3',{}),'refs':[a['ref'] for a in rows]})
+        selected.append({'cluster_id':g['id'],'title':g['title'],'score':g['score'],'reason':g['reason'],'v3_screen':g.get('v3',{}),'family':cluster_family(g,rows),'refs':[a['ref'] for a in rows]})
         ads.extend({**a,'ad_copy':str(a.get('ad_copy') or '')[:4000]} for a in rows)
     ids={g['cluster_id'] for g in selected}
     existing=[{'product_id':p['product_id'],'name':p['name'],'identity':p['identity']} for b in prior for p in b['products']]
-    payload={'clusters':selected,'ads':ads,'existing_products':existing,'suggestions':[s for s in radar['suggestions'] if s['left'] in ids and s['right'] in ids]}
+    payload={'clusters':selected,'ads':ads,'existing_products':existing,'suggestions':[s for s in radar['suggestions'] if s['left'] in ids and s['right'] in ids], 'diversity':{'families':dict(Counter(g['family'] or 'unknown' for g in selected)),'strategy':'problem-family and creative round robin' if scope=='opportunity' else 'legacy'}}
     key=digest(payload)
-    return {'schema':IDENTITY,'batch_id':key,'created_at':now(),'scope':scope,'available_clusters':len(groups),'count':len(ads),'instructions':IDENTITY_PROMPT+(' V3: problem çözen, küçük/hafif, bedensiz, markadan bağımsız ve gösterilebilir ürünleri önceliklendir. Sıradan giyim, saat, kozmetik/takviye, yüksek iade ve güvenlik risklerini uygunlukta düşür. Belirsiz faydayı uydurma; reklam sinyali kesin ticari fırsat değildir.' if scope=='opportunity' else ''),**payload,'result_template':{'schema':IDENTITY,'batch_id':key,'products':[{'name':'Türkçe ürün adı','identity':'Model ve işlev','ad_refs':['COPY_REF'],'aliases':[],'reason':'Kanıt gerekçesi','confidence':'medium','suitability':'caution','risks':[],'existing_product_id':None}],'skipped_refs':[{'ref':'COPY_REF','reason':'Belirsiz'}]}}
+    return {'schema':IDENTITY,'batch_id':key,'created_at':now(),'scope':scope,'available_clusters':available,'count':len(ads),'instructions':IDENTITY_PROMPT+(' V3: problem çözen, küçük/hafif, bedensiz, markadan bağımsız ve gösterilebilir ürünleri önceliklendir. Sıradan giyim, saat, kozmetik/takviye, yüksek iade ve güvenlik risklerini uygunlukta düşür. Belirsiz faydayı uydurma; reklam sinyali kesin ticari fırsat değildir.' if scope=='opportunity' else ''),**payload,'result_template':{'schema':IDENTITY,'batch_id':key,'products':[{'name':'Türkçe ürün adı','identity':'Model ve işlev','ad_refs':['COPY_REF'],'aliases':[],'reason':'Kanıt gerekçesi','confidence':'medium','suitability':'caution','risks':[],'existing_product_id':None}],'skipped_refs':[{'ref':'COPY_REF','reason':'Belirsiz'}]}}
 
 def validate_identity(data,batch):
     require(isinstance(data,dict) and data.get('schema')==IDENTITY and data.get('batch_id')==batch['batch_id'],'Kimlik dosyası veya parti geçersiz')

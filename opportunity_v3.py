@@ -9,55 +9,7 @@ from research_v2 import digest, market_packet, validate_market, MARKET
 from radar import now
 from query_relevance import relevance_summary
 
-# Terms are product/problem queries, not promotion words. Categories rotate across countries.
-CATEGORIES={
- 'home':('Ev ve düzen',{'en':['under sink organizer','cable management clips','space saving drawer divider','foldable storage rack'],'de':['unter spule organizer','kabelhalter clips','schubladentrenner','platzsparendes regal'],'fr':['rangement sous évier','séparateur tiroir'],'nl':['ladeverdeler','kabelclips'],'es':['organizador bajo fregadero','separador cajones']}),
- 'cleaning':('Temizlik',{'en':['reusable pet hair remover','window track cleaning brush','gap cleaning tool','drain hair catcher'],'de':['tierhaarentferner wiederverwendbar','fensterrahmen reinigungsbürste','fugenbürste','abfluss haarsieb'],'fr':['brosse rainures fenêtre','attrape cheveux douche'],'nl':['kierenborstel','haarvanger afvoer'],'es':['cepillo ranuras ventanas','atrapapelos desagüe']}),
- 'pets':('Evcil hayvan',{'en':['pet grooming brush','slow feeder dog bowl','pet paw cleaner','cat litter scoop'],'de':['tierpflege bürste','anti schling napf','pfotenreiniger','katzenstreu schaufel'],'fr':['brosse toilettage animaux','gamelle anti glouton'],'nl':['hondenpoot reiniger','anti schrok voerbak'],'es':['cepillo mascotas','limpiador patas perro']}),
- 'car':('Otomobil',{'en':['car seat gap organizer','car trunk organizer','car windshield cleaning tool','car cable holder'],'de':['auto sitzspalt organizer','kofferraum organizer','scheiben reinigungshelfer','auto kabelhalter'],'fr':['organisateur coffre voiture','rangement entre sièges'],'nl':['auto kofferbak organizer','autostoel organizer'],'es':['organizador maletero','organizador hueco asiento']}),
- 'kitchen':('Mutfak',{'en':['adjustable pot lid holder','sink splash guard','bag sealing clips','jar opener tool'],'de':['topfdeckelhalter','spülbecken spritzschutz','beutel verschlussclips','glasöffner'],'fr':['support couvercles casseroles','ouvre bocal'],'nl':['dekselhouder','potopener'],'es':['soporte tapas ollas','abridor tarros']}),
- 'diy':('Tamirat ve hobi',{'en':['magnetic screw holder','corner measuring tool','adjustable drill guide','furniture moving sliders'],'de':['magnetischer schraubenhalter','winkel messwerkzeug','bohrhilfe','möbelgleiter'],'fr':['guide perçage','patins déplacement meubles'],'nl':['boorgeleider','meubelglijders'],'es':['guía taladro','deslizadores muebles']}),
- 'desk':('Masaüstü',{'en':['desk cable organizer','adjustable laptop stand','under desk storage drawer','headphone holder'],'de':['schreibtisch kabel organizer','laptopständer verstellbar','schreibtisch schublade','kopfhörerhalter'],'fr':['organisateur câbles bureau','support ordinateur portable'],'nl':['bureau kabel organizer','laptopstandaard'],'es':['organizador cables escritorio','soporte portátil']}),
- 'garden':('Bahçe ve balkon',{'en':['plant support clips','adjustable plant tie','garden hose organizer','balcony planter holder'],'de':['pflanzen clips','pflanzenbinder','gartenschlauchhalter','balkon pflanzhalter'],'fr':['clips plantes','support tuyau jardin'],'nl':['plantenclips','tuinslanghouder'],'es':['clips plantas','soporte manguera']})
-}
-def category_plan(countries,per_country=2,categories=None,runs=()):
-    require(isinstance(countries,list) and bool(countries) and all(isinstance(c,str) and c in COUNTRIES for c in countries),'Geçerli ülke seçin')
-    require(type(per_country) is int and 1<=per_country<=7,'Ülke başına 1–7 sorgu')
-    categories=list(CATEGORIES) if categories is None else categories
-    require(isinstance(categories,list) and bool(categories) and all(isinstance(c,str) and c in CATEGORIES for c in categories),'En az bir geçerli kategori seçin')
-    categories=list(dict.fromkeys(categories));history=query_history(runs);out=[]
-    v3_history={}
-    for run in runs:
-        for q in run.get('query_results',[]):
-            if q.get('status')=='completed' and type(q.get('new_opportunity')) is int:
-                key=(q.get('country'),' '.join(str(q.get('term','')).casefold().split()))
-                total,count=v3_history.get(key,(0,0));v3_history[key]=(total+q['new_opportunity'],count+1)
-    for idx,country in enumerate(dict.fromkeys(countries)):
-        pool=[]
-        rotated=categories[idx%len(categories):]+categories[:idx%len(categories)]
-        for ci,cat in enumerate(rotated):
-            label,terms=CATEGORIES[cat]
-            for ti,term in enumerate(terms[COUNTRIES[country]]):
-                old=history.get((country,' '.join(term.casefold().split())))
-                if old and old['last_status']=='failed':continue
-                attempts=old['attempts'] if old else 0
-                # Prefer untried queries; use measured novelty only as a secondary signal.
-                total,count=v3_history.get((country,' '.join(term.casefold().split())),(0,0))
-                novelty=total/count if count else 0
-                pool.append({'country':country,'term':term,'category':cat,'source':label,'attempts':attempts,'score':round(100-20*min(attempts,4)+min(novelty,10),1),'reason':'Yeni ürün sorgusu' if not attempts else 'Geçmiş sorgu; yeni kayıt verimi dikkate alındı','ci':ci,'ti':ti})
-        pool.sort(key=lambda p:(p['attempts']>0,p['attempts'],-p['score'],p['ti'],p['ci']))
-        chosen=[];used=set()
-        for p in pool:
-            if p['category'] in used:continue
-            chosen.append(p);used.add(p['category'])
-            if len(chosen)==per_country:break
-        for p in pool:
-            if len(chosen)==per_country:break
-            if p not in chosen:chosen.append(p)
-        out.extend({k:v for k,v in p.items() if k not in ('ci','ti')} for p in chosen)
-    # Round-robin prevents large country selections from starving later countries.
-    by={c:[p for p in out if p['country']==c] for c in dict.fromkeys(countries)}
-    return [by[c][i] for i in range(per_country) for c in by if i<len(by[c])][:21]
+from diverse_discovery import CATEGORIES,category_plan,cluster_family,FAMILIES
 
 def fold(value):
     return ' '.join(re.sub(r'[^a-z0-9]+',' ',''.join(c for c in unicodedata.normalize('NFKD',str(value or '').casefold()) if not unicodedata.combining(c))).split())
@@ -91,6 +43,9 @@ def enrich_radar(radar):
         if tracked and not matched:
             all_unmatched=all(a['query_relevance']['state']=='unmatched' for a in tracked)
             v.update(state='deprioritized' if all_unmatched else 'review',priority_score=0,reason='Kategori sorgusuyla metin eşleşmesi yok' if all_unmatched else 'Sorgu alakası belirsiz')
+        family=cluster_family(g,rows)
+        v['family']=family
+        v['family_label']=FAMILIES[family]['label'] if family else 'Belirsiz aile'
         v['query_relevance']={'tracked':len(tracked),'relevant':len(matched),'unmatched':sum(a['query_relevance']['state']=='unmatched' for a in tracked),'uncertain':sum(a['query_relevance']['state']=='uncertain' for a in tracked)}
         out.append({**g,'ads':rows,'v3':v})
     order={'priority':0,'review':1,'deprioritized':2}
