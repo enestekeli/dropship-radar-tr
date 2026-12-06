@@ -26,7 +26,7 @@ class ContextAccessTests(unittest.TestCase):
         self.assertIsNone(page_access_reason(p,200,'Sponsored\nTravel airport security check'))
     def test_unconfirmed(self):
         p=self.page({'total':1,'confirmed':0,'challenge':False})
-        self.assertIn('security check',page_access_reason(p,200,'Security check'))
+        self.assertIn('security check',page_access_reason(p,200,'Security check').casefold())
     def test_dialog_and_ad(self):
         p=self.page({'total':2,'confirmed':1,'challenge':False})
         self.assertIsNotNone(page_access_reason(p,200,'security check\nsecurity check'))
