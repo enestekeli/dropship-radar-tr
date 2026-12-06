@@ -24,6 +24,64 @@ def access_reason(status,url,body):
     if match:return 'Sayfa metninde engel/doğrulama sinyali: '+match.group(0)
     return None
 
+# Only disambiguate the generic phrase "security check" when every visible
+# occurrence is positively located in sponsored ad copy. All other access
+# signals, HTTP errors and uncertain DOM evidence remain fail-closed.
+SECURITY_COPY_CONTEXT = r'''(opts)=>{
+    const phrase=/security check/gi;
+    const count=t=>(String(t||"").match(phrase)||[]).length;
+    const body=document.body;
+    const total=count(body.innerText);
+    const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+    const ids=new RegExp(opts.idPattern,"gi");
+    let confirmed=0,node;
+    while((node=walker.nextNode())){
+        const n=count(node.nodeValue);
+        if(!n)continue;
+        const el=node.parentElement;
+        if(!el||!el.getClientRects().length)continue;
+        const css=getComputedStyle(el);
+        if(css.visibility!=="visible"||css.display==="none")continue;
+        // A dialog, alert, form or heading is never an advertising-copy exemption.
+        if(el.closest('dialog,[role="dialog"],[aria-modal="true"],[role="alert"],form,h1,h2,h3,[role="heading"],button,[role="button"]'))continue;
+        for(let p=el,i=0;p&&p!==body&&i<12;p=p.parentElement,i++){
+            if(p.closest('dialog,[role="dialog"],[aria-modal="true"],[role="alert"],form'))break;
+            const text=p.innerText||"";
+            if(text.length>10000)break;
+            const matches=text.match(ids)||[];
+            if(matches.length>1)break;
+            // Require actual ad-card chrome and a sponsored label before the copy.
+            const sponsored=/^(?:Sponsored|Gesponsert|Sponsorisé|Gesponsord|Publicidad|Patrocinado|Sponsorlu)\s*$/im.exec(text);
+            const details=/see ad details|werbeanzeige ansehen|voir les détails de la publicité|advertentiegegevens|ver detalles del anuncio|reklam detay/i.test(text);
+            if(matches.length!==1||!sponsored||!details)continue;
+            // All text occurrences in this confirmed card must follow Sponsored.
+            // Exact text-node accounting must also match the full body total.
+            const before=text.slice(0,sponsored.index+sponsored[0].length);
+            if(count(before)!==0)break;
+            confirmed+=n;break;
+        }
+    }
+    // Challenge UI wins even when ordinary ads are also visible.
+    const challenge=[...document.querySelectorAll('iframe[src*="captcha" i],iframe[src*="checkpoint" i],form[action*="checkpoint" i],form[action*="captcha" i],input[name*="captcha" i]')].some(el=>el.getClientRects().length&&getComputedStyle(el).visibility==="visible");
+    return {total,confirmed,challenge};
+}'''
+
+def page_access_reason(page,status,body):
+    reason=access_reason(status,page.url,body)
+    if not reason:return None
+    if status!=200 or urlsplit(page.url).hostname!='www.facebook.com' or urlsplit(page.url).path.rstrip('/')!='/ads/library':
+        return reason
+    matches=list(BLOCK_RE.finditer(body))
+    if not matches or any(m.group(0).casefold()!='security check' for m in matches):
+        return reason
+    try:
+        context=page.evaluate(SECURITY_COPY_CONTEXT,{'idPattern':ID_RE.pattern})
+        if (isinstance(context,dict) and context.get('challenge') is False
+                and context.get('total')==len(matches)==context.get('confirmed')):
+            return None
+    except Exception:pass
+    return reason
+
 def save_diagnostic(page,status,reason,response=None):
     # Local only. Never log URL query parameters or entire page text.
     folder=Path(__file__).resolve().parent/'captures'/'diagnostics'
@@ -120,7 +178,7 @@ def _capture(page,country,keyword,selector,scrolls,cancelled,on_batch,archive,lo
         if cancelled():break
         body=page.locator('body').inner_text(timeout=10000)
         status=response.status if response else None
-        reason=access_reason(status,page.url,body)
+        reason=page_access_reason(page,status,body)
         if reason:
             try:
                 diagnostic=save_diagnostic(page,status,reason,response)

@@ -85,3 +85,5 @@ V3 kategori sorgularında reklam metni ve harici ürün URL yolu ile konservatif
 
 ### V3.2 çeşitlilik
 16 kategori ve 65 dil-bağımsız problem ailesi; EN/DE/FR/NL/ES sorguları. Tek görevde mümkün olduğunca farklı aileler, geçmiş ülke bağımsız aile maruziyeti ve kategori dengesi kullanılır. Seçilen aileler tükenirse diğer ülke sorguları tekrarlanabilir; ülke başına aynı aile aynı görevde tekrarlanmaz. Kimlik paketinde aile ve ortak görsel tekrarları geriye alınır; kayıtlar birleştirilmez/silinmez, sonraki partilerde incelenebilir. Görsel ortaklığı ürün özdeşliği kanıtı değildir. Önceki V2 kapsamları değişmez.
+
+HTTP 200 reklam kütüphanesi sayfasında yalnızca genel `security check` ifadesinin bütün örnekleri doğrulanmış reklam kartı metninde bulunuyorsa yanlış pozitif olarak sınıflandırılır. Dialog, form, challenge UI, diğer engel ifadeleri, sayım uyuşmazlığı ve HTTP erişim reddi durdurma nedenidir. DOM belirsizse durur. Otomatik tekrar yoktur.
